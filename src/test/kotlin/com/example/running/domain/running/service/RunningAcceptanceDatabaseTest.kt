@@ -22,6 +22,7 @@ import com.example.running.domain.point.service.UserPointService
 import com.example.running.domain.running.controller.dto.ImportRunningBatchRequest
 import com.example.running.domain.running.controller.dto.ImportRunningRecordRequest
 import com.example.running.domain.running.entity.RunningRecord
+import com.example.running.domain.running.entity.RunningRecordItem
 import com.example.running.domain.running.enums.RunningAcceptanceStatus
 import com.example.running.domain.running.enums.RunningRecordSource
 import com.example.running.domain.running.repository.QRunningRecordRepositoryImpl
@@ -60,6 +61,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.Base64
@@ -161,6 +163,29 @@ class RunningAcceptanceDatabaseTest {
     fun cleanup() {
         if (::factory.isInitialized) factory.destroy()
         if (::admin.isInitialized) admin.execute("DROP DATABASE IF EXISTS $database")
+    }
+
+    @Test
+    fun `batch inserts store segment timestamps in UTC without shifting the wall time`() {
+        // Match the production migration's default, which the Hibernate fixture omits.
+        jdbc.execute("ALTER TABLE running_record_item ALTER COLUMN created_datetime SET DEFAULT CURRENT_TIMESTAMP")
+        transaction.executeWithoutResult {
+            val record = RunningRecord(user = em.getReference(User::class.java, userId),
+                startDatetime = start, endDatetime = start.plusSeconds(10))
+            em.persist(record)
+            em.flush()
+            val offset = ZoneOffset.ofHours(9)
+            RunningRecordItemJdbcRepositoryImpl(jdbc).saveInBatch(listOf(RunningRecordItem(
+                runningRecord = record, orderIndex = 0, durationSec = 10,
+                startDatetime = start.withOffsetSameInstant(offset),
+                endDatetime = start.plusSeconds(10).withOffsetSameInstant(offset),
+            )))
+        }
+
+        assertEquals(LocalDateTime.parse("2026-10-24T12:00:00"),
+            jdbc.queryForObject("SELECT start_datetime FROM running_record_item", LocalDateTime::class.java))
+        assertEquals(LocalDateTime.parse("2026-10-24T12:00:10"),
+            jdbc.queryForObject("SELECT end_datetime FROM running_record_item", LocalDateTime::class.java))
     }
 
     @Test

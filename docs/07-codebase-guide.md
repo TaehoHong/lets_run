@@ -49,6 +49,8 @@
 
 ## Dependency and Ownership
 
+러닝 구간의 MariaDB `DATETIME`은 [배치 저장소](../src/main/kotlin/com/example/running/domain/running/repository/RunningRecordItemRepository.kt)에서 UTC `LocalDateTime`으로 바인딩한다. [실제 DB 회귀](../src/test/kotlin/com/example/running/domain/running/service/RunningAcceptanceDatabaseTest.kt)는 `TZ=Asia/Seoul`과 격리 `GARMIN_TEST_DB_URL`로 실행해 JVM 시간대가 달라도 저장 시각이 UTC인지 확인한다.
+
 기존 controller → service → repository의 실제 호출 관계를 따라 변경한다. 도메인 간 기록·재화·리그 영향은 기존 서비스 경계에서 확인한다. 클라이언트 연동 계약은 [워치 기록 원본](../../runtaeho_app/src/features/watchSync/README.md)과 폰 service의 호출을 연결해 확인한다.
 
 ### 알림 푸시 배치

@@ -5,6 +5,7 @@ import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
+import java.time.ZoneOffset
 
 interface RunningRecordItemRepository: JpaRepository<RunningRecordItem, Long>, RunningRecordItemJdbcRepository {
     fun findAllByRunningRecord_IdOrderByOrderIndexAsc(runningRecordId: Long): List<RunningRecordItem>
@@ -54,8 +55,9 @@ class RunningRecordItemJdbcRepositoryImpl(
                 record.minHeartRate,
                 record.maxHeartRate,
                 record.orderIndex,
-                record.startDatetime,
-                record.endDatetime,
+                // DATETIME stores UTC wall time. Passing an offset value lets the driver shift it.
+                record.startDatetime.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime(),
+                record.endDatetime.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime(),
                 record.gpsPointsJson
             )
         }
