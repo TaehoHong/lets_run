@@ -8,6 +8,7 @@ import com.example.running.domain.user.service.UserConfigurationService
 import com.example.running.exception.ApiError
 import com.example.running.exception.ApiException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.time.ZoneOffset
@@ -20,7 +21,7 @@ class RunningEndService(
     private val configurations: UserConfigurationService,
     private val acceptance: RunningAcceptanceService,
 ) {
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun end(updateRunningDto: RunningRecordUpdateDto, receivedAt: Instant = Instant.now()): EndRunningDto {
         configurations.getOrCreateForUpdate(updateRunningDto.userId)
         val stored = runningRecordRepository.findOwnedForUpdate(updateRunningDto.runningRecordId, updateRunningDto.userId)

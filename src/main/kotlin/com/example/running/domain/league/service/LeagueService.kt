@@ -14,6 +14,7 @@ import com.example.running.exception.ApiException
 import org.springframework.http.HttpStatus
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
 private val logger = KotlinLogging.logger {}
@@ -69,7 +70,7 @@ class LeagueService(
      * 유저를 리그에 참가시킴 (신규 유저 또는 시즌 시작 시)
      * 사용자의 현재 티어에 맞는 세션에 참여시킴
      */
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun joinLeague(userId: Long): LeagueParticipant {
         val user = userRepository.findById(userId)
             .orElseThrow { RuntimeException("유저를 찾을 수 없습니다: $userId") }
@@ -93,7 +94,7 @@ class LeagueService(
         return participant
     }
 
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun raiseCurrentLeagueDistance(userId: Long): Boolean {
         val user = userRepository.findById(userId)
             .orElseThrow { RuntimeException("유저를 찾을 수 없습니다: $userId") }
@@ -108,9 +109,7 @@ class LeagueService(
         )
         if (totalDistance <= 0) return false
 
-        val participant = leagueParticipantService.getParticipant(userId, session.id)
-            ?: leagueParticipantService.addParticipant(session, user)
-        return leagueParticipantService.updateTotalDistanceIfHigher(participant.id, totalDistance)
+        return leagueParticipantService.raiseDistance(session, user, totalDistance)
     }
 
     /**

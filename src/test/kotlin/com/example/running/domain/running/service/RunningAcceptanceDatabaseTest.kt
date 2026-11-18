@@ -8,6 +8,17 @@ import com.example.running.domain.garmin.service.GarminActivityMapper
 import com.example.running.domain.garmin.service.GarminApiClient
 import com.example.running.domain.garmin.service.GarminInboxWorker
 import com.example.running.domain.garmin.service.GarminTokenCipher
+import com.example.running.domain.league.entity.LeagueParticipant
+import com.example.running.domain.league.entity.LeagueSession
+import com.example.running.domain.league.entity.LeagueTier
+import com.example.running.domain.league.enums.LeagueTierType
+import com.example.running.domain.league.repository.LeagueParticipantRepository
+import com.example.running.domain.league.repository.LeagueRankRepository
+import com.example.running.domain.league.repository.QLeagueParticipantRepositoryImpl
+import com.example.running.domain.league.service.LeagueParticipantService
+import com.example.running.domain.league.service.LeagueRankChangeService
+import com.example.running.domain.league.service.LeagueRankDropKind
+import com.example.running.domain.league.service.LeagueRankDropped
 import com.example.running.domain.league.service.LeagueService
 import com.example.running.domain.notification.repository.NotificationRepository
 import com.example.running.domain.notification.service.NotificationService
@@ -46,6 +57,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.mockito.Mockito.*
 import org.springframework.aop.framework.ProxyFactory
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.jpa.repository.support.JpaRepositoryFactory
 import org.springframework.data.repository.core.support.RepositoryComposition.RepositoryFragments
 import org.springframework.jdbc.core.JdbcTemplate
@@ -69,6 +81,7 @@ import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -163,6 +176,47 @@ class RunningAcceptanceDatabaseTest {
     fun cleanup() {
         if (::factory.isInitialized) factory.destroy()
         if (::admin.isInitialized) admin.execute("DROP DATABASE IF EXISTS $database")
+    }
+
+    @Test
+    fun `concurrent overtakes capture both demotion crossings even when both transactions already read ranks`() {
+        val now = OffsetDateTime.now(ZoneOffset.UTC)
+        val (session, usersByRank) = transaction.execute {
+            val tier = LeagueTier(LeagueTierType.SILVER)
+            em.persist(tier)
+            val active = LeagueSession(tier = tier, startDatetime = now.minusDays(1), endDatetime = now.plusDays(1))
+            em.persist(active)
+            val runners = (1..20).associateWith { rank ->
+                val runner = User(0)
+                em.persist(runner)
+                em.persist(LeagueParticipant(leagueSession = active, user = runner, totalDistance = 10000L - rank * 100L))
+                runner.id
+            }
+            active to runners
+        }!!
+        val participants = JpaRepositoryFactory(em).getRepository(LeagueParticipantRepository::class.java,
+            RepositoryFragments.just(QLeagueParticipantRepositoryImpl(JPAQueryFactory(em))))
+        val events = CopyOnWriteArrayList<LeagueRankDropped>()
+        val service = LeagueParticipantService(participants, LeagueRankChangeService(LeagueRankRepository(jdbc), participants,
+            ApplicationEventPublisher { events += it as LeagueRankDropped }))
+        val readCommitted = TransactionTemplate(checkNotNull(transaction.transactionManager)).apply {
+            isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED
+        }
+        val barrier = CyclicBarrier(2)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val changes = listOf(17, 18).map { rank -> Callable {
+                readCommitted.execute {
+                    assertEquals(20, jdbc.queryForObject("SELECT COUNT(*) FROM league_participant WHERE session_id=?",
+                        Int::class.java, session.id))
+                    barrier.await(10, TimeUnit.SECONDS)
+                    service.raiseDistance(session, User(usersByRank.getValue(rank)), 20000)
+                }
+            } }
+            assertEquals(listOf(true, true), executor.invokeAll(changes, 15, TimeUnit.SECONDS).map { it.get() })
+            assertEquals(listOf(usersByRank.getValue(16), usersByRank.getValue(15)),
+                events.filter { it.kind == LeagueRankDropKind.RELEGATION_RISK }.map { it.userId })
+        } finally { executor.shutdownNow() }
     }
 
     @Test

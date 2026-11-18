@@ -7,6 +7,7 @@ import com.example.running.domain.league.enums.LeagueTierType
 import com.example.running.domain.league.repository.LeagueParticipantRepository
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration.between
 import java.time.OffsetDateTime
@@ -19,8 +20,8 @@ private val logger = KotlinLogging.logger {}
 class BotManagementService(
     private val leagueSessionService: LeagueSessionService,
     private val leagueParticipantRepository: LeagueParticipantRepository,
-    private val leagueParticipantService: LeagueParticipantService,
-    private val botNameGenerator: BotNameGenerator
+    private val botNameGenerator: BotNameGenerator,
+    private val rankChanges: LeagueRankChangeService,
 ) {
     companion object {
         private val UTC = ZoneOffset.UTC
@@ -45,7 +46,7 @@ class BotManagementService(
      * - 시즌 시작 3시간 후부터 24시간까지 제곱 곡선(t²)으로 투입
      * - 24시간 이후: 20명 미달 시 즉시 20명까지 채움
      */
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun executeProgressiveBotInjection(sessionId: Long) {
         val leagueSession = leagueSessionService.getById(sessionId)
         val now = OffsetDateTime.now(UTC)
@@ -57,8 +58,9 @@ class BotManagementService(
             return
         }
 
-        val currentParticipants = leagueParticipantService.countParticipants(leagueSession.id)
-        val currentBots = leagueParticipantRepository.findBotsByGroupId(leagueSession.id).size
+        val before = rankChanges.capture(sessionId) ?: return
+        val currentParticipants = before.entries.size
+        val currentBots = before.entries.count { it.isBot }
         val realParticipants = currentParticipants - currentBots
 
         // 20명 이상이면 투입 불필요
@@ -77,6 +79,7 @@ class BotManagementService(
 
         if (botsToAdd > 0) {
             injectBots(leagueSession, botsToAdd, LeagueTierType.fromId(leagueSession.tier.id), elapsedHours)
+            rankChanges.publishDrops(before)
             logger.info { "그룹 ${leagueSession.id} (${LeagueTierType.fromId(leagueSession.tier.id)}): 봇 ${botsToAdd}명 투입 (현재 ${currentBots} → ${currentBots + botsToAdd}, 목표 $totalBotsNeeded, 경과 ${String.format("%.1f", elapsedHours)}시간)" }
         }
     }
@@ -159,9 +162,9 @@ class BotManagementService(
      * - 현재 슬롯에 해당하는 봇만 업데이트
      * - 각 봇은 하루에 한 번만 업데이트됨
      */
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun updateBotDistancesBySlot(seasonId: Long) {
-
+        val before = rankChanges.capture(seasonId) ?: return
         val session = leagueSessionService.getById(seasonId)
         val now = OffsetDateTime.now(UTC)
         val updateWindow = BotBalancePolicy.dailyUpdateWindow(now)
@@ -194,6 +197,7 @@ class BotManagementService(
 
             bot.updateBotDistance(newDistance, updateWindow.today)
         }
+        rankChanges.publishDrops(before)
 
         logger.info { "봇 기록 갱신 완료: 슬롯 ${updateWindow.slot}, ${botsToUpdate.size}명 업데이트" }
     }

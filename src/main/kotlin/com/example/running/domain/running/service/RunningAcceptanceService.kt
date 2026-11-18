@@ -15,6 +15,7 @@ import com.example.running.domain.user.service.UserConfigurationService
 import com.example.running.exception.ApiError
 import com.example.running.exception.ApiException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
@@ -29,10 +30,15 @@ class RunningAcceptanceService(
     private val recordService: RunningRecordService,
     private val validation: RunningValidationService,
 ) {
-    data class Result(val awardedPoint: Int = 0, val leagueDistanceChanged: Boolean = false)
+    data class Result(
+        val awardedPoint: Int = 0,
+        val leagueDistanceChanged: Boolean = false,
+        val acceptedForLeague: Boolean = false,
+    )
 
-    @Transactional(rollbackFor = [Exception::class])
-    fun accept(userId: Long, record: RunningRecord, recorded: Boolean, eligibleForPoints: Boolean, receivedAt: Instant): Result {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
+    fun accept(userId: Long, record: RunningRecord, recorded: Boolean, eligibleForPoints: Boolean,
+               receivedAt: Instant, deferLeagueUpdate: Boolean = false): Result {
         // Entry points acquire this lock before loading or creating any record.
         configurations.getOrCreateForUpdate(userId)
         if (record.user.id != userId) throw ApiException(ApiError.NOT_AUTHORIZED)
@@ -82,6 +88,8 @@ class RunningAcceptanceService(
         }
         recordService.refreshShoeTotals(listOf(record))
         notifications.recordCompletion(userId, end.toInstant())
-        return Result(awarded, if (recorded) league.raiseCurrentLeagueDistance(userId) else false)
+        return Result(awarded, recorded && !deferLeagueUpdate && refreshLeagueDistance(userId), recorded)
     }
+
+    fun refreshLeagueDistance(userId: Long): Boolean = league.raiseCurrentLeagueDistance(userId)
 }

@@ -6,17 +6,23 @@ import com.example.running.domain.league.repository.LeagueParticipantRepository
 import com.example.running.domain.league.service.dto.LeagueParticipantDto
 import com.example.running.domain.user.entity.User
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
 @Service
 class LeagueParticipantService(
     private val leagueParticipantRepository: LeagueParticipantRepository,
+    private val rankChanges: LeagueRankChangeService,
 ) {
 
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun addParticipant(session: LeagueSession, user: User): LeagueParticipant {
-        val participant = LeagueParticipant.createParticipant(session, user)
-        return leagueParticipantRepository.save(participant)
+        val before = rankChanges.capture(session.id) ?: error("League session is no longer active")
+        val existing = before.participantFor(user.id)
+        if (existing != null) return leagueParticipantRepository.findById(existing.participantId).orElseThrow()
+        val participant = leagueParticipantRepository.save(LeagueParticipant.createParticipant(session, user))
+        rankChanges.publishDrops(before)
+        return participant
     }
 
     @Transactional(rollbackFor = [Exception::class])
@@ -26,13 +32,16 @@ class LeagueParticipantService(
         participant.addDistance(distance)
     }
 
-    @Transactional(rollbackFor = [Exception::class])
-    fun updateTotalDistanceIfHigher(participantId: Long, distance: Long): Boolean {
-        val participant = leagueParticipantRepository.findById(participantId)
-            .orElseThrow { RuntimeException("참가자를 찾을 수 없습니다: $participantId") }
-        val previousDistance = participant.totalDistance
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
+    fun raiseDistance(session: LeagueSession, user: User, distance: Long): Boolean {
+        val before = rankChanges.capture(session.id) ?: return false
+        val entry = before.participantFor(user.id)
+        if (distance <= (entry?.distance ?: 0L)) return false
+        val participant = entry?.let { leagueParticipantRepository.findById(it.participantId).orElseThrow() }
+            ?: leagueParticipantRepository.save(LeagueParticipant.createParticipant(session, user))
         participant.updateDistance(distance)
-        return participant.totalDistance > previousDistance
+        rankChanges.publishDrops(before)
+        return true
     }
 
     @Transactional(readOnly = true)
@@ -41,14 +50,9 @@ class LeagueParticipantService(
     }
 
     @Transactional(readOnly = true)
-    fun getParticipant(userId: Long, sessionId: Long): LeagueParticipant? {
-        return leagueParticipantRepository.findByUserIdAndSessionId(userId, sessionId)
-    }
-
-    @Transactional(readOnly = true)
     fun getRankedParticipants(sessionId: Long, currentUserId: Long? = null): List<LeagueParticipantDto> {
         val participants = leagueParticipantRepository
-            .findByLeagueSessionIdOrderByTotalDistanceDescDistanceAchievedAtAsc(sessionId)
+            .findByLeagueSessionIdOrderByTotalDistanceDescDistanceAchievedAtAscIdAsc(sessionId)
 
         return participants.mapIndexed { index, participant ->
             LeagueParticipantDto.from(participant, index + 1, currentUserId)

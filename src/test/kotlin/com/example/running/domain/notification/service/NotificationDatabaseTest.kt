@@ -1,14 +1,20 @@
 package com.example.running.domain.notification.service
 
+import com.example.running.domain.league.service.LeagueRankDropKind
+import com.example.running.domain.league.service.LeagueRankDropped
 import com.example.running.domain.notification.repository.*
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
+import org.springframework.core.task.TaskExecutor
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.annotation.EnableTransactionManagement
 import org.springframework.transaction.support.TransactionTemplate
 import java.nio.file.Files
 import java.nio.file.Path
@@ -18,6 +24,8 @@ import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.function.Supplier
 import kotlin.test.*
 
 /**
@@ -80,6 +88,144 @@ class NotificationDatabaseTest {
     }
 
     @Test
+    fun `system notifications use an enabled language bundle and fall back to Korean`() {
+        jdbc.update("INSERT INTO language (code, name) VALUES ('en', 'English'), ('fr', 'Français')")
+        jdbc.update("INSERT INTO league_participant (id) VALUES (11)")
+        val service = NotificationService(repository) { }
+        transaction.executeWithoutResult { service.leagueResult(7, 11, 1234) }
+
+        val en = service.inbox(7, "en", null, 20).single()
+        assertEquals("League results are in", en.title)
+        assertEquals("Your final rank was 1234.", en.body)
+        val ja = service.inbox(7, "ja", null, 20).single()
+        assertEquals("今回のリーグ最終順位は1234位です。結果を確認しましょう。", ja.body)
+        val fr = service.inbox(7, "fr", null, 20).single()
+        assertEquals("리그 결과가 나왔어요", fr.title)
+        assertEquals("이번 리그 최종 순위는 1234위예요. 결과를 확인해보세요.", fr.body)
+    }
+
+    @Test
+    fun `results reminders and notices queue through committed events and replays do not duplicate pushes`() {
+        jdbc.update("INSERT INTO league_participant (id) VALUES (11)")
+        repository.saveConfiguration(7, NotificationConfiguration(pushEnabled = true, timezone = "Asia/Seoul"))
+        repository.bindDevice(7, UUID.randomUUID().toString(), "ExpoPushToken[enabled]", "IOS", repository.languageId("ko")!!)
+        repository.bindDevice(9, UUID.randomUUID().toString(), "ExpoPushToken[opt-out]", "IOS", repository.languageId("ko")!!)
+        val now = Instant.now()
+        repository.recordCompletion(7, now.minus(49, ChronoUnit.HOURS))
+        val reminder = repository.dueReminders(now).single()
+        val tasks = mutableListOf<Runnable>()
+        pushEventContext(tasks).use { context ->
+            val service = context.getBean(NotificationService::class.java)
+            val notice = service.createNotice(8, listOf(
+                NotificationText("ko", "공지", "본문"), NotificationText("ja", "お知らせ", "本文")))
+            transaction.executeWithoutResult { status ->
+                service.leagueResult(7, 11, 3)
+                status.setRollbackOnly()
+            }
+            assertTrue(tasks.isEmpty())
+
+            transaction.executeWithoutResult {
+                service.leagueResult(7, 11, 3)
+                assertTrue(service.generateReminder(reminder, now))
+                service.publishNotice(8, notice)
+                assertTrue(tasks.isEmpty())
+                assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM notification_push", Int::class.java))
+            }
+            assertEquals(3, tasks.size)
+            assertEquals(5, jdbc.queryForObject("SELECT COUNT(*) FROM notification", Int::class.java))
+            tasks.forEach(Runnable::run)
+            tasks.forEach(Runnable::run)
+            assertEquals(listOf("LEAGUE_RESULT", "NOTICE", "RUNNING_REMINDER"), jdbc.queryForList("""
+                SELECT n.type FROM notification_push p JOIN notification n ON n.id=p.notification_id
+                ORDER BY n.type
+            """.trimIndent(), String::class.java))
+        }
+    }
+
+    @Test
+    fun `rank event is handed off only on commit and a queue failure cannot roll back the source write`() {
+        jdbc.update("INSERT INTO running_record (user_id, distance) VALUES (7, 1000)")
+        val tasks = mutableListOf<Runnable>()
+        pushEventContext(tasks).use { context ->
+            transaction.executeWithoutResult { status ->
+                jdbc.update("UPDATE running_record SET distance=2000 WHERE user_id=7")
+                context.publishEvent(rankDrop(11))
+                assertTrue(tasks.isEmpty())
+                status.setRollbackOnly()
+            }
+            assertTrue(tasks.isEmpty())
+            assertEquals(1000, jdbc.queryForObject("SELECT distance FROM running_record WHERE user_id=7", Int::class.java))
+
+            transaction.executeWithoutResult {
+                jdbc.update("UPDATE running_record SET distance=3000 WHERE user_id=7")
+                context.publishEvent(rankDrop(99)) // Missing FK target makes queue registration fail.
+                assertTrue(tasks.isEmpty())
+            }
+            tasks.single().run()
+            assertEquals(3000, jdbc.queryForObject("SELECT distance FROM running_record WHERE user_id=7", Int::class.java))
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM notification", Int::class.java))
+        }
+    }
+
+    @Test
+    fun `concurrent rank events share one pending push and a new crossing is allowed after completion`() {
+        jdbc.update("INSERT INTO league_participant (id) VALUES (11)")
+        repository.saveConfiguration(7, NotificationConfiguration(pushEnabled = true, timezone = "Asia/Seoul"))
+        repository.bindDevice(7, UUID.randomUUID().toString(), "ExpoPushToken[rank]", "IOS", repository.languageId("ko")!!)
+        val registration = NotificationPushRegistrationService(queue, repository, NotificationService(repository) { })
+        val barrier = CyclicBarrier(2)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val events = listOf(rankDrop(11), rankDrop(11))
+            executor.invokeAll(events.map { event -> Callable {
+                barrier.await(10, TimeUnit.SECONDS)
+                transaction.executeWithoutResult { registration.registerRankDrop(event) }
+            } }, 15, TimeUnit.SECONDS).forEach { it.get() }
+
+            val candidate = queue.candidates(Instant.now()).single()
+            queue.claim(listOf(candidate), "rank-test", Instant.now())
+            transaction.executeWithoutResult { registration.registerRankDrop(rankDrop(11)) }
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM notification", Int::class.java))
+
+            val claimed = queue.claimed(listOf(candidate.id), "rank-test", Instant.now()).single()
+            assertEquals(NotificationType.LEAGUE_RELEGATION_RISK, claimed.type)
+            assertEquals(setOf(candidate.id), queue.beginDelivery(listOf(claimed), "rank-test", "rank-delivery"))
+            queue.finish(listOf(PushOutcome(candidate.id, "rank-delivery", "RECEIPT_PENDING", Instant.now())))
+            transaction.executeWithoutResult { registration.registerRankDrop(rankDrop(11)) }
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM notification_push", Int::class.java))
+
+            jdbc.update("UPDATE notification_push SET status='PROVIDER_ACCEPTED' WHERE id=?", candidate.id)
+            transaction.executeWithoutResult { registration.registerRankDrop(rankDrop(11)) }
+            assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM notification_push", Int::class.java))
+        } finally { executor.shutdownNow() }
+    }
+
+    private fun rankDrop(participantId: Long) = LeagueRankDropped(UUID.randomUUID(), 7, participantId, LeagueRankDropKind.RELEGATION_RISK)
+
+    private fun pushEventContext(tasks: MutableList<Runnable>) = AnnotationConfigApplicationContext().apply {
+        registerBean(PlatformTransactionManager::class.java, Supplier { transaction.transactionManager!! })
+        registerBean(NotificationRepository::class.java, Supplier { repository })
+        registerBean(NotificationPushRepository::class.java, Supplier { queue })
+        registerBean("taskScheduler", TaskExecutor::class.java, Supplier { TaskExecutor { tasks += it } })
+        register(PushEventTransactions::class.java, NotificationService::class.java,
+            NotificationPushRegistrationService::class.java, NotificationPushListener::class.java)
+        refresh()
+    }
+
+    private fun insertQueueFixture(id: Long, device: DeviceBinding, now: Instant) {
+        jdbc.update("""INSERT INTO notification_push (notification_id, user_device_id, binding_version, next_attempt_datetime)
+            VALUES (?,?,?,?)""", id, device.id, device.version, NotificationRepository.utc(now))
+    }
+
+    private fun devices(userId: Long): List<DeviceBinding> = jdbc.query(
+        "SELECT id, binding_version FROM user_device WHERE user_id=? AND is_enabled=1 AND push_token IS NOT NULL",
+        { rs, _ -> DeviceBinding(rs.getLong(1), rs.getLong(2)) }, userId
+    )
+
+    @EnableTransactionManagement
+    class PushEventTransactions
+
+    @Test
     fun `language backfill preserves system and no reminder is created for a non runner`() {
         assertEquals(repository.languageId("ja"), jdbc.queryForObject("SELECT language_id FROM user_configuration WHERE user_id=7", Int::class.java))
         assertNull(jdbc.queryForObject("SELECT language_id FROM user_configuration WHERE user_id=9", Int::class.java))
@@ -128,7 +274,7 @@ class NotificationDatabaseTest {
         try {
             val results = executor.invokeAll(List(2) { Callable {
                 barrier.await()
-                transaction.execute { NotificationService(repository).generateReminder(first, first.next) }
+                transaction.execute { NotificationService(repository) { }.generateReminder(first, first.next) }
             } }).map { it.get() }
             assertEquals(1, results.count { it == true })
             assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM notification", Int::class.java))
@@ -141,7 +287,7 @@ class NotificationDatabaseTest {
         val now = Instant.now().minusSeconds(120)
         val id = repository.createNotification(7, NotificationType.RUNNING_REMINDER, "test", null, null, now)
         val device = repository.bindDevice(7, UUID.randomUUID().toString(), "ExpoPushToken[test]", "IOS", repository.languageId("ko")!!)
-        repository.enqueue(id, device, now)
+        insertQueueFixture(id, device, now)
         val candidate = queue.candidates(now).single()
         queue.claim(listOf(candidate), "first", now)
         queue.claim(listOf(candidate), "other", now)
@@ -151,10 +297,10 @@ class NotificationDatabaseTest {
         queue.claim(listOf(replacement), "replacement", Instant.now())
         queue.finish(listOf(PushOutcome(candidate.id, "first", "FAILED", Instant.now(), "DeviceNotRegistered")))
         assertEquals("SENDING", jdbc.queryForObject("SELECT status FROM notification_push WHERE id = ?", String::class.java, candidate.id))
-        assertEquals(listOf(device), repository.devices(7))
+        assertEquals(listOf(device), devices(7))
         queue.finish(listOf(PushOutcome(candidate.id, "replacement", "FAILED", Instant.now(), "DeviceNotRegistered")))
         assertEquals("FAILED", jdbc.queryForObject("SELECT status FROM notification_push WHERE id = ?", String::class.java, candidate.id))
-        assertTrue(repository.devices(7).isEmpty())
+        assertTrue(devices(7).isEmpty())
     }
 
     @Test
@@ -165,7 +311,7 @@ class NotificationDatabaseTest {
         assertTrue(second.version > first.version)
         repository.unbindDevice(7, installation, first.version)
         repository.disableDevice(first.id, first.version)
-        assertEquals(listOf(second), repository.devices(9))
+        assertEquals(listOf(second), devices(9))
     }
 
     @Test
@@ -175,14 +321,14 @@ class NotificationDatabaseTest {
         repository.bindDevice(7, UUID.randomUUID().toString(), "ExpoPushToken[second]", "ANDROID", languageId)
         repository.bindDevice(9, UUID.randomUUID().toString(), "ExpoPushToken[other]", "IOS", languageId)
         repository.detachAllDevices(7)
-        assertTrue(repository.devices(7).isEmpty())
-        assertEquals(1, repository.devices(9).size)
+        assertTrue(devices(7).isEmpty())
+        assertEquals(1, devices(9).size)
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_device WHERE push_token IS NOT NULL", Int::class.java))
     }
 
     @Test
     fun `notice publication is idempotent and inbox detail is isolated per user`() {
-        val service = NotificationService(repository)
+        val service = NotificationService(repository) { }
         val notice = transaction.execute { service.createNotice(8, listOf(
             NotificationText("ko", "공지", "본문"), NotificationText("ja", "お知らせ", "本文"))) }!!
         transaction.execute { service.publishNotice(8, notice) }
@@ -197,7 +343,7 @@ class NotificationDatabaseTest {
 
     @Test
     fun `concurrent partial configuration changes preserve both device choices`() {
-        val service = NotificationService(repository)
+        val service = NotificationService(repository) { }
         repository.saveConfiguration(7, NotificationConfiguration(pushEnabled = true, timezone = "Asia/Seoul"))
         val barrier = CyclicBarrier(2)
         val executor = Executors.newFixedThreadPool(2)
@@ -219,7 +365,7 @@ class NotificationDatabaseTest {
 
     @Test
     fun `a concurrent preference patch and timezone sync preserve both changes`() {
-        val service = NotificationService(repository)
+        val service = NotificationService(repository) { }
         repository.saveConfiguration(7, NotificationConfiguration(pushEnabled = true, timezone = "Asia/Seoul"))
         val barrier = CyclicBarrier(2)
         val executor = Executors.newFixedThreadPool(2)
@@ -241,7 +387,7 @@ class NotificationDatabaseTest {
 
     @Test
     fun `partial opt in without a timezone rolls back the inserted configuration`() {
-        val service = NotificationService(repository)
+        val service = NotificationService(repository) { }
         assertFailsWith<com.example.running.exception.ApiException> {
             transaction.execute { service.patchConfiguration(9, NotificationConfigurationPatch(pushEnabled = true)) }
         }
@@ -258,7 +404,7 @@ class NotificationDatabaseTest {
         repository.saveConfiguration(7, NotificationConfiguration(pushEnabled = true, timezone = "Asia/Seoul"))
         val id = repository.createNotification(7, NotificationType.NOTICE, "receipt-rate", null, null, now)
         val device = repository.bindDevice(7, UUID.randomUUID().toString(), "ExpoPushToken[receipt-rate]", "IOS", repository.languageId("ko")!!)
-        repository.enqueue(id, device, now)
+        insertQueueFixture(id, device, now)
         val candidate = queue.candidates(now).single()
         queue.claim(listOf(candidate), "send", now)
         val first = queue.claimed(listOf(candidate.id), "send", now).single()
@@ -293,7 +439,7 @@ class NotificationDatabaseTest {
         jdbc.execute(Files.readString(Path.of("deploy/rollback-notification-ticket-time.sql")))
         val id = repository.createNotification(7, NotificationType.NOTICE, "legacy-ticket", null, null, now.minusSeconds(7 * 86400))
         val device = repository.bindDevice(7, UUID.randomUUID().toString(), "ExpoPushToken[legacy-ticket]", "IOS", repository.languageId("ko")!!)
-        repository.enqueue(id, device, now)
+        insertQueueFixture(id, device, now)
         jdbc.update("""UPDATE notification_push SET provider_ticket_id = 'legacy', status = 'RECEIPT_PENDING',
             attempt_count = 1, created_datetime = ? WHERE notification_id = ?""", NotificationRepository.utc(now.minusSeconds(7 * 86400)), id)
         jdbc.execute(Files.readString(Path.of("src/main/resources/db/migration/V1.11.0__add_notification_ticket_created_datetime.sql")))

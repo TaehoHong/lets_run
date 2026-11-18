@@ -1,5 +1,9 @@
 package com.example.running.domain.running.controller
 
+import com.example.running.domain.league.repository.LeagueRankEntry
+import com.example.running.domain.league.service.LeagueRankChangeService
+import com.example.running.domain.league.service.LeagueRankSnapshot
+
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.league.entity.LeagueTier
@@ -67,8 +71,9 @@ class RunningRecordControllerEndTimestampTest {
         endDatetime = OffsetDateTime.parse("2025-01-12T14:59:59Z")
     )
     private val participant = LeagueParticipant(id = 11, leagueSession = session, user = record.user)
+    private val rankChanges = mock(LeagueRankChangeService::class.java)
     private val leagueService = LeagueService(
-        sessionService, LeagueParticipantService(participantRepository), userLeagueInfoService,
+        sessionService, LeagueParticipantService(participantRepository, rankChanges), userLeagueInfoService,
         participantRepository, userRepository, repository
     )
     private val controller = RunningRecordController(
@@ -96,8 +101,10 @@ class RunningRecordControllerEndTimestampTest {
         `when`(userLeagueInfoService.getOrCreateUserLeagueInfo(record.user))
             .thenReturn(UserLeagueInfo.createNewUser(record.user))
         `when`(sessionService.getOrCreateActiveSeasonByTier(LeagueTierType.BRONZE)).thenReturn(session)
-        `when`(participantRepository.findByUserIdAndSessionId(7, 1)).thenReturn(participant)
         `when`(participantRepository.findById(11)).thenReturn(Optional.of(participant))
+        `when`(rankChanges.capture(1)).thenAnswer {
+            LeagueRankSnapshot(1, LeagueTierType.BRONZE, listOf(LeagueRankEntry(11, 7, participant.totalDistance, false)))
+        }
         SecurityContextHolder.getContext().authentication =
             UsernamePasswordAuthenticationToken("test-runner", null).apply { details = AuthenticationVo(7) }
     }

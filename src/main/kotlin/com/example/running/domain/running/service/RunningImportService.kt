@@ -14,6 +14,7 @@ import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.service.UserConfigurationService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import com.example.running.domain.running.enums.RunningAcceptanceStatus
@@ -32,11 +33,11 @@ class RunningImportService(
     private val notifications: NotificationService,
 ) {
 
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun importBatch(userId: Long, request: ImportRunningBatchRequest, receivedAt: Instant = Instant.now()): ImportRunningBatchResponse =
         importRecords(userId, request, RunningRecordSource.HEALTH, null, receivedAt = receivedAt)
 
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun importGarmin(userId: Long, request: ImportRunningBatchRequest, connectedAt: OffsetDateTime, manual: Boolean = false, receivedAt: Instant = Instant.now()): ImportRunningBatchResponse =
         importRecords(userId, request, RunningRecordSource.GARMIN, connectedAt, manual, receivedAt)
 
@@ -77,7 +78,7 @@ class RunningImportService(
             resolveNextLastSyncedAt(userId, previousLastSyncedAt, requestMaxEndDatetime)
                 ?.let { configuration.markHealthImportLastSynced(it) }
         }
-        val leagueDistanceChanged = results.any { it.leagueDistanceChanged }
+        val leagueDistanceChanged = results.any { it.acceptedForLeague } && acceptance.refreshLeagueDistance(userId)
 
         logger.info(
             "Running import batch completed: recordCount={}, createdCount={}, updatedCount={}, duplicateCount={}, leagueDistanceChanged={}",
@@ -181,12 +182,12 @@ class RunningImportService(
         replaceItems(savedRecord.id, request)
         val recorded = if (source == RunningRecordSource.GARMIN) !manual else request.recordingMethod == "RECORDED"
         val result = acceptance.accept(userId, savedRecord, recorded,
-            isPointEligibleForNewImport(rewardCutoffAt, endDatetime), receivedAt)
+            isPointEligibleForNewImport(rewardCutoffAt, endDatetime), receivedAt, deferLeagueUpdate = true)
 
         return ImportResult(
             status = if (savedRecord.acceptanceStatus == RunningAcceptanceStatus.DUPLICATE) ImportRunningRecordStatus.DUPLICATE else ImportRunningRecordStatus.CREATED,
             awardedPoint = result.awardedPoint,
-            leagueDistanceChanged = result.leagueDistanceChanged,
+            acceptedForLeague = result.acceptedForLeague,
             personalOnly = savedRecord.acceptanceStatus == RunningAcceptanceStatus.PERSONAL_ONLY,
         )
     }
@@ -305,7 +306,7 @@ class RunningImportService(
     private data class ImportResult(
         val status: ImportRunningRecordStatus,
         val awardedPoint: Int,
-        val leagueDistanceChanged: Boolean = false,
+        val acceptedForLeague: Boolean = false,
         val personalOnly: Boolean = false,
     )
 }

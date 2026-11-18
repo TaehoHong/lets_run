@@ -9,7 +9,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
-enum class NotificationType { LEAGUE_RESULT, RUNNING_REMINDER, NOTICE }
+enum class NotificationType { LEAGUE_RESULT, LEAGUE_PROMOTION_LOST, LEAGUE_RELEGATION_RISK, RUNNING_REMINDER, NOTICE }
 
 data class NotificationText(val language: String, val title: String, val body: String)
 data class NotificationConfiguration(
@@ -20,7 +20,7 @@ data class NotificationConfiguration(
     val timezone: String? = null,
 ) {
     fun allows(type: NotificationType): Boolean = pushEnabled && when (type) {
-        NotificationType.LEAGUE_RESULT -> leaguePushEnabled
+        NotificationType.LEAGUE_RESULT, NotificationType.LEAGUE_PROMOTION_LOST, NotificationType.LEAGUE_RELEGATION_RISK -> leaguePushEnabled
         NotificationType.RUNNING_REMINDER -> reminderPushEnabled
         NotificationType.NOTICE -> noticePushEnabled
     }
@@ -48,9 +48,9 @@ class NotificationRepository(private val jdbc: JdbcTemplate) {
         "SELECT id FROM language WHERE code = ? AND is_enabled = 1", { rs, _ -> rs.getInt(1) }, code
     ).firstOrNull()
 
-    fun enabledLanguages(): List<String> = jdbc.query(
-        "SELECT code FROM language WHERE is_enabled = 1 ORDER BY id", { rs, _ -> rs.getString(1) }
-    )
+    fun enabledLanguages(): Map<String, Int> = jdbc.query(
+        "SELECT code, id FROM language WHERE is_enabled = 1 ORDER BY id", { rs, _ -> rs.getString("code") to rs.getInt("id") }
+    ).toMap()
 
     fun isActive(userId: Long, forUpdate: Boolean = false): Boolean = jdbc.query(
         "SELECT id FROM user WHERE id = ? AND is_enabled = 1 AND is_deleted = 0${if (forUpdate) " FOR UPDATE" else ""}",
@@ -173,11 +173,6 @@ class NotificationRepository(private val jdbc: JdbcTemplate) {
         """.trimIndent(), userId)
     }
 
-    fun devices(userId: Long): List<DeviceBinding> = jdbc.query(
-        "SELECT id, binding_version FROM user_device WHERE user_id = ? AND is_enabled = 1 AND push_token IS NOT NULL",
-        { rs, _ -> DeviceBinding(rs.getLong(1), rs.getLong(2)) }, userId
-    )
-
     fun createNotification(userId: Long, type: NotificationType, key: String, noticeId: Long?, participantId: Long?, now: Instant): Long {
         jdbc.update("""
             INSERT INTO notification (user_id, type, source_key, notice_id, league_participant_id, created_datetime, expired_datetime)
@@ -193,13 +188,6 @@ class NotificationRepository(private val jdbc: JdbcTemplate) {
             INSERT INTO notification_translation (notification_id, language_id, title, body) VALUES (?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE notification_id = notification_id
         """.trimIndent(), id, languageId, text.title, text.body)
-    }
-
-    fun enqueue(id: Long, device: DeviceBinding, at: Instant) {
-        jdbc.update("""
-            INSERT INTO notification_push (notification_id, user_device_id, binding_version, next_attempt_datetime)
-            VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id
-        """.trimIndent(), id, device.id, device.version, utc(at))
     }
 
     fun createNotice(): Long {

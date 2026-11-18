@@ -4,6 +4,7 @@ import com.example.running.domain.notification.repository.*
 import com.example.running.exception.ApiException
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.*
+import org.springframework.context.ApplicationEventPublisher
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -12,7 +13,8 @@ import kotlin.test.assertTrue
 
 class NotificationServiceTest {
     private val repository = mock(NotificationRepository::class.java)
-    private val service = NotificationService(repository)
+    private val events = mock(ApplicationEventPublisher::class.java)
+    private val service = NotificationService(repository, events)
     private val anchor = Instant.parse("2026-10-10T03:00:00Z")
     private val first = ReminderState(7, anchor, Instant.parse("2026-10-12T03:00:00Z"))
     private val second = Instant.parse("2026-10-13T03:00:00Z")
@@ -26,18 +28,17 @@ class NotificationServiceTest {
     }
 
     @Test
-    fun `push opt out still stores the reminder in the inbox`() {
+    fun `storing a reminder publishes its ID without reading push settings`() {
         `when`(repository.advanceReminder(first, second)).thenReturn(true)
         `when`(repository.isActive(7)).thenReturn(true)
-        `when`(repository.configuration(7)).thenReturn(NotificationConfiguration())
-        `when`(repository.languageId("ko")).thenReturn(1)
-        `when`(repository.languageId("ja")).thenReturn(2)
+        `when`(repository.enabledLanguages()).thenReturn(mapOf("ko" to 1, "ja" to 2))
         val key = NotificationPolicy.reminderKey(anchor, first.next)
         `when`(repository.createNotification(7, NotificationType.RUNNING_REMINDER, key, null, null, first.next)).thenReturn(99)
 
         assertTrue(service.generateReminder(first, first.next))
         verify(repository).createNotification(7, NotificationType.RUNNING_REMINDER, key, null, null, first.next)
-        verify(repository, never()).devices(anyLong())
+        verify(events).publishEvent(NotificationsReadyForPush(listOf(99L)))
+        verify(repository, never()).configuration(7)
     }
 
     @Test

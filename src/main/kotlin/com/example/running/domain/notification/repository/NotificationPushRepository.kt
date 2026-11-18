@@ -21,6 +21,29 @@ data class PushOutcome(
 
 @Repository
 class NotificationPushRepository(private val jdbc: JdbcTemplate) {
+    fun enqueueNotifications(ids: List<Long>, now: Instant) {
+        if (ids.isEmpty()) return
+        jdbc.update("""
+            INSERT INTO notification_push (notification_id, user_device_id, binding_version, next_attempt_datetime)
+            SELECT n.id, d.id, d.binding_version, n.created_datetime
+            FROM notification n
+            JOIN user u ON u.id = n.user_id AND u.is_enabled = 1 AND u.is_deleted = 0
+            JOIN user_notification_configuration c ON c.user_id = n.user_id
+            JOIN user_device d ON d.user_id = n.user_id AND d.is_enabled = 1 AND d.push_token IS NOT NULL
+            WHERE n.id IN (${ids.joinToString { "?" }}) AND n.expired_datetime > ?
+                AND $pushAllowed
+            ON DUPLICATE KEY UPDATE id = notification_push.id
+        """.trimIndent(), *(ids + utc(now)).toTypedArray<Any?>())
+    }
+
+    fun rankDropAlreadyQueued(userId: Long, type: NotificationType, sourceKey: String): Boolean = jdbc.queryForObject("""
+        SELECT EXISTS (
+            SELECT 1 FROM notification n LEFT JOIN notification_push p ON p.notification_id = n.id
+            WHERE n.user_id = ? AND n.type = ?
+                AND (n.source_key = ? OR p.status IN ('PENDING', 'SENDING', 'RECEIPT_PENDING'))
+        )
+    """.trimIndent(), Boolean::class.java, userId, type.name, sourceKey) == true
+
     fun candidates(now: Instant): List<PushCandidate> = jdbc.query("""
         SELECT id, status FROM notification_push WHERE status IN ('PENDING', 'RECEIPT_PENDING')
             AND next_attempt_datetime <= ? ORDER BY next_attempt_datetime, id LIMIT 100
@@ -101,12 +124,7 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
                     AND d.user_id = n.user_id AND d.binding_version = p.binding_version
                     AND d.is_enabled = 1 AND BINARY d.push_token = BINARY prepared.push_token
                     AND u.is_enabled = 1 AND u.is_deleted = 0 AND n.expired_datetime > UTC_TIMESTAMP()
-                    AND c.push_enabled = 1
-                    AND CASE n.type
-                        WHEN 'LEAGUE_RESULT' THEN c.league_push_enabled
-                        WHEN 'RUNNING_REMINDER' THEN c.reminder_push_enabled
-                        WHEN 'NOTICE' THEN c.notice_push_enabled
-                        ELSE 0 END = 1
+                    AND $pushAllowed
                     AND (n.type <> 'RUNNING_REMINDER' OR r.anchor_datetime = prepared.anchor_datetime)))
         """.trimIndent(), *(jobs.flatMap { listOf(it.id, it.attemptCount, it.token, it.anchor?.let(::utc), it.ticketId) } +
             listOf(deliveryLease, lease)).toTypedArray<Any?>())
@@ -142,4 +160,16 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
             listOf(it.id, it.lease, it.status, utc(it.next), it.error, it.ticket, it.clearTicket, it.ticketCreated?.let(::utc))
         }.toTypedArray<Any?>())
     }
+
+    private val pushAllowed = """
+        c.push_enabled = 1
+        AND CASE n.type
+            WHEN 'LEAGUE_RESULT' THEN c.league_push_enabled
+            WHEN 'LEAGUE_PROMOTION_LOST' THEN c.league_push_enabled
+            WHEN 'LEAGUE_RELEGATION_RISK' THEN c.league_push_enabled
+            WHEN 'RUNNING_REMINDER' THEN c.reminder_push_enabled
+            WHEN 'NOTICE' THEN c.notice_push_enabled
+            ELSE 0
+        END = 1
+    """.trimIndent()
 }

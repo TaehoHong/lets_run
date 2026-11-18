@@ -1,5 +1,9 @@
 package com.example.running.domain.league.controller
 
+import com.example.running.domain.league.repository.LeagueRankEntry
+import com.example.running.domain.league.service.LeagueRankChangeService
+import com.example.running.domain.league.service.LeagueRankSnapshot
+
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.league.entity.LeagueTier
@@ -42,7 +46,8 @@ class LeagueParticipantControllerDistanceTest {
         endDatetime = OffsetDateTime.parse("2025-01-12T14:59:59Z")
     )
     private val participant = LeagueParticipant(id = 11, leagueSession = session, user = user)
-    private val participantService = LeagueParticipantService(participantRepository)
+    private val rankChanges = mock(LeagueRankChangeService::class.java)
+    private val participantService = LeagueParticipantService(participantRepository, rankChanges)
     private val leagueService = LeagueService(
         sessionService, participantService, userInfoService, participantRepository, userRepository, recordRepository
     )
@@ -53,8 +58,10 @@ class LeagueParticipantControllerDistanceTest {
         SecurityContextHolder.getContext().authentication =
             UsernamePasswordAuthenticationToken("test-runner", null).apply { details = AuthenticationVo(7) }
         `when`(participantRepository.findCurrentParticipantByUserId(7)).thenReturn(participant)
-        `when`(participantRepository.findByUserIdAndSessionId(7, 1)).thenReturn(participant)
         `when`(participantRepository.findById(11)).thenReturn(Optional.of(participant))
+        `when`(rankChanges.capture(1)).thenAnswer {
+            LeagueRankSnapshot(1, LeagueTierType.BRONZE, listOf(LeagueRankEntry(11, 7, participant.totalDistance, false)))
+        }
         `when`(userRepository.findById(7)).thenReturn(Optional.of(user))
         `when`(userInfoService.getOrCreateUserLeagueInfo(user)).thenReturn(UserLeagueInfo.createNewUser(user))
         `when`(sessionService.getOrCreateActiveSeasonByTier(LeagueTierType.BRONZE)).thenReturn(session)

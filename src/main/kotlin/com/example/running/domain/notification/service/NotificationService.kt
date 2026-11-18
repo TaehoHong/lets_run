@@ -1,16 +1,22 @@
 package com.example.running.domain.notification.service
 
+import com.example.running.domain.league.service.LeagueRankDropped
 import com.example.running.domain.notification.repository.*
 import com.example.running.exception.ApiException
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.ZoneId
 
 @Service
-class NotificationService(private val repository: NotificationRepository) {
+class NotificationService(
+    private val repository: NotificationRepository,
+    private val events: ApplicationEventPublisher,
+) {
     @Transactional
     fun recordCompletion(userId: Long, end: Instant) = repository.recordCompletion(userId, end)
 
@@ -20,29 +26,30 @@ class NotificationService(private val repository: NotificationRepository) {
         val key = NotificationPolicy.reminderKey(state.anchor, state.next)
         if (!repository.advanceReminder(state, NotificationPolicy.followingReminderAt(state.anchor, state.next))) return false
         if (!repository.isActive(state.userId)) return true
-        create(state.userId, NotificationType.RUNNING_REMINDER, key, null, null, listOf(
-            NotificationText("ko", "다시 달려볼까요?", "잠시 쉬었다면, 오늘 가볍게 달려보세요."),
-            NotificationText("ja", "また走ってみませんか？", "少し休んだら、今日は軽く走ってみましょう。")
-        ), now)
+        val id = createLocalized(state.userId, NotificationType.RUNNING_REMINDER, key, null, now)
+        events.publishEvent(NotificationsReadyForPush(listOf(id)))
         return true
     }
 
     @Transactional
     fun leagueResult(userId: Long, participantId: Long, rank: Int) {
         if (!repository.isActive(userId)) return
-        create(userId, NotificationType.LEAGUE_RESULT, "LEAGUE_RESULT:$participantId", null, participantId, listOf(
-            NotificationText("ko", "리그 결과가 나왔어요", "이번 리그 최종 순위는 ${rank}위예요. 결과를 확인해보세요."),
-            NotificationText("ja", "リーグ結果が届きました", "今回のリーグ最終順位は${rank}位です。結果を確認しましょう。")
-        ), Instant.now())
+        val id = createLocalized(userId, NotificationType.LEAGUE_RESULT, "LEAGUE_RESULT:$participantId",
+            participantId, Instant.now(), rank.toString())
+        events.publishEvent(NotificationsReadyForPush(listOf(id)))
     }
 
-    private fun create(userId: Long, type: NotificationType, key: String, noticeId: Long?, participantId: Long?,
-                       texts: List<NotificationText>, now: Instant) {
-        val id = repository.createNotification(userId, type, key, noticeId, participantId, now)
-        texts.forEach { text -> repository.languageId(text.language)?.let { repository.addTranslation(id, it, text) } }
-        val configuration = repository.configuration(userId)
-        if (!configuration.allows(type)) return
-        repository.devices(userId).forEach { repository.enqueue(id, it, now) }
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun createRankDrop(event: LeagueRankDropped, type: NotificationType, key: String): Long =
+        createLocalized(event.userId, type, key, event.participantId, Instant.now())
+
+    private fun createLocalized(userId: Long, type: NotificationType, key: String, participantId: Long?,
+                                now: Instant, vararg arguments: String): Long {
+        val id = repository.createNotification(userId, type, key, null, participantId, now)
+        repository.enabledLanguages().forEach { (language, languageId) ->
+            repository.addTranslation(id, languageId, NotificationMessages.render(type, language, arguments))
+        }
+        return id
     }
 
     @Transactional(readOnly = true)
@@ -111,14 +118,15 @@ class NotificationService(private val repository: NotificationRepository) {
     fun createNotice(adminId: Long, texts: List<NotificationText>): Long {
         requireAdmin(adminId)
         val codes = texts.map { it.language }
-        if (texts.isEmpty() || codes.toSet().size != codes.size || !codes.containsAll(repository.enabledLanguages())) {
+        val languages = repository.enabledLanguages()
+        if (texts.isEmpty() || codes.toSet().size != codes.size || !codes.containsAll(languages.keys)) {
             badRequest("Provide one translation for each enabled language")
         }
         val translations = texts.map { text ->
             if (text.title.isBlank() || text.title.length > 255 || text.body.isBlank() || text.body.toByteArray().size > 65535) {
                 badRequest("Invalid notice text")
             }
-            (repository.languageId(text.language) ?: badRequest("Unsupported language")) to text
+            (languages[text.language] ?: badRequest("Unsupported language")) to text
         }
         val id = repository.createNotice()
         translations.forEach { (languageId, text) -> repository.addNoticeTranslation(id, languageId, text) }
@@ -138,7 +146,10 @@ class NotificationService(private val repository: NotificationRepository) {
         while (true) {
             val users = repository.activeUserIds(cursor)
             if (users.isEmpty()) break
-            users.forEach { create(it, NotificationType.NOTICE, "NOTICE:$id", id, null, emptyList(), now) }
+            val recipients = users.map {
+                repository.createNotification(it, NotificationType.NOTICE, "NOTICE:$id", id, null, now)
+            }
+            events.publishEvent(NotificationsReadyForPush(recipients))
             cursor = users.last()
         }
     }

@@ -12,6 +12,7 @@ import com.example.running.domain.user.service.UserConfigurationService
 import com.example.running.exception.ApiError
 import com.example.running.exception.ApiException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.time.ZoneOffset
@@ -25,7 +26,7 @@ class CompletedRunningService(
     private val endService: RunningEndService,
     private val validation: RunningValidationService,
 ) {
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun complete(userId: Long, request: CompletedRunningRequest, receivedAt: Instant = Instant.now()): CompletedRunningResponse {
         if (request.ownerUserId != userId) throw ApiException(ApiError.NOT_AUTHORIZED)
         validate(request, receivedAt)

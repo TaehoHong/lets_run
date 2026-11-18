@@ -17,10 +17,7 @@ import java.time.ZoneOffset
 @Repository
 interface LeagueParticipantRepository : JpaRepository<LeagueParticipant, Long>, QLeagueParticipantRepository {
 
-    fun findByLeagueSessionIdOrderByTotalDistanceDescDistanceAchievedAtAsc(sessionId: Long): List<LeagueParticipant>
-
-    @Query("SELECT p FROM LeagueParticipant p WHERE p.leagueSession.id = :sessionId AND p.isBot = true")
-    fun findBotsByGroupId(@Param("sessionId") sessionId: Long): List<LeagueParticipant>
+    fun findByLeagueSessionIdOrderByTotalDistanceDescDistanceAchievedAtAscIdAsc(sessionId: Long): List<LeagueParticipant>
 
     @Query("SELECT COUNT(p) FROM LeagueParticipant p WHERE p.leagueSession.id = :sessionId")
     fun countBySessionId(@Param("sessionId") sessionId: Long): Int
@@ -28,7 +25,6 @@ interface LeagueParticipantRepository : JpaRepository<LeagueParticipant, Long>, 
 
 interface QLeagueParticipantRepository {
     fun findCurrentParticipantByUserId(userId: Long): LeagueParticipant?
-    fun findByUserIdAndSessionId(userId: Long, sessionId: Long): LeagueParticipant?
     fun findUncheckedResultByUserId(userId: Long): LeagueParticipant?
     fun findHistoryByUserId(userId: Long, cursor: Long?, size: Int): List<LeagueParticipant>
     fun findBotsToUpdateBySlot(seasonId: Long, slot: Int, today: LocalDate): List<LeagueParticipant>
@@ -56,17 +52,6 @@ class QLeagueParticipantRepositoryImpl(
                 leagueSession.id.desc(),
                 leagueParticipant.id.desc()
             )
-            .fetchFirst()
-    }
-
-    override fun findByUserIdAndSessionId(userId: Long, sessionId: Long): LeagueParticipant? {
-        return queryFactory
-            .selectFrom(leagueParticipant)
-            .where(
-                leagueParticipant.user.id.eq(userId),
-                leagueParticipant.leagueSession.id.eq(sessionId)
-            )
-            .orderBy(leagueParticipant.id.desc())
             .fetchFirst()
     }
 
