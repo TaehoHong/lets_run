@@ -14,10 +14,41 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
+data class LeagueRankingRow(
+    val id: Long,
+    val userId: Long?,
+    val nickname: String?,
+    val profileImageUrl: String?,
+    val totalDistance: Long,
+    val isBot: Boolean,
+    val avatarId: Long?,
+    val hairColor: String?,
+    val itemId: Long?,
+    val itemName: String?,
+    val itemTypeId: Short?,
+    val unityFilePath: String?
+)
+
 @Repository
 interface LeagueParticipantRepository : JpaRepository<LeagueParticipant, Long>, QLeagueParticipantRepository {
 
-    fun findByLeagueSessionIdOrderByTotalDistanceDescDistanceAchievedAtAscIdAsc(sessionId: Long): List<LeagueParticipant>
+    @Query("""
+        select new com.example.running.domain.league.repository.LeagueRankingRow(
+            p.id, u.id, case when p.isBot = true then p.botName else u.nickname end,
+            u.profileImageUrl, p.totalDistance, p.isBot, a.id, a.hairColor,
+            i.id, i.name, i.itemType.id, i.unityFilePath
+        )
+        from LeagueParticipant p
+        left join p.user u
+        left join Avatar a on a.user = u and a.isMain = true
+            and p.isBot = false and u.isEnabled = true and u.isDeleted = false
+        left join AvatarUserItem equipped on equipped.avatar = a
+        left join equipped.userItem owned on owned.user = u
+        left join owned.item i
+        where p.leagueSession.id = :sessionId
+        order by p.totalDistance desc, p.distanceAchievedAt asc, p.id asc, a.id asc, i.itemType.id asc, i.id asc
+    """)
+    fun findRankingRows(@Param("sessionId") sessionId: Long): List<LeagueRankingRow>
 
     @Query("SELECT COUNT(p) FROM LeagueParticipant p WHERE p.leagueSession.id = :sessionId")
     fun countBySessionId(@Param("sessionId") sessionId: Long): Int

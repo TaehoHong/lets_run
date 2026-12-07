@@ -3,6 +3,9 @@ package com.example.running.domain.league.service
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.league.repository.LeagueParticipantRepository
+import com.example.running.domain.league.repository.LeagueRankingRow
+import com.example.running.domain.league.service.dto.LeagueAvatarDto
+import com.example.running.domain.league.service.dto.LeagueEquippedItemDto
 import com.example.running.domain.league.service.dto.LeagueParticipantDto
 import com.example.running.domain.user.entity.User
 import org.springframework.stereotype.Service
@@ -51,12 +54,37 @@ class LeagueParticipantService(
 
     @Transactional(readOnly = true)
     fun getRankedParticipants(sessionId: Long, currentUserId: Long? = null): List<LeagueParticipantDto> {
-        val participants = leagueParticipantRepository
-            .findByLeagueSessionIdOrderByTotalDistanceDescDistanceAchievedAtAscIdAsc(sessionId)
+        // 참가자별 착장 행을 먼저 묶어 아이템 수와 관계없이 기존 순위를 유지한다.
+        return leagueParticipantRepository.findRankingRows(sessionId)
+            .groupBy { it.id }.values.mapIndexed { index, rows ->
+                val participant = rows.first()
+                LeagueParticipantDto(
+                    id = participant.id,
+                    userId = participant.userId,
+                    nickname = participant.nickname,
+                    profileImageUrl = participant.profileImageUrl,
+                    totalDistance = participant.totalDistance,
+                    rank = index + 1,
+                    isBot = participant.isBot,
+                    isMe = currentUserId != null && participant.userId == currentUserId,
+                    avatar = currentAvatar(rows)
+                )
+            }
+    }
 
-        return participants.mapIndexed { index, participant ->
-            LeagueParticipantDto.from(participant, index + 1, currentUserId)
+    private fun currentAvatar(rows: List<LeagueRankingRow>): LeagueAvatarDto? {
+        val participant = rows.first()
+        val avatarId = participant.avatarId ?: return null
+        val items = rows.mapNotNull { row ->
+            if (row.avatarId != avatarId) return@mapNotNull null
+            LeagueEquippedItemDto(
+                id = row.itemId ?: return@mapNotNull null,
+                name = row.itemName ?: return@mapNotNull null,
+                itemTypeId = row.itemTypeId ?: return@mapNotNull null,
+                unityFilePath = row.unityFilePath ?: return@mapNotNull null
+            )
         }
+        return LeagueAvatarDto(participant.hairColor, items)
     }
 
     @Transactional(readOnly = true)

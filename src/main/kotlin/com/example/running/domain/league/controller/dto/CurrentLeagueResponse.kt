@@ -1,6 +1,7 @@
 package com.example.running.domain.league.controller.dto
 
 import com.example.running.domain.league.service.dto.CurrentLeagueDto
+import com.example.running.domain.league.service.dto.LeagueAvatarDto
 import com.example.running.domain.league.service.dto.LeagueParticipantDto
 import java.time.OffsetDateTime
 
@@ -41,7 +42,8 @@ data class ParticipantResponse(
     val profileImageUrl: String?,
     val distance: Long,
     val isMe: Boolean,
-    val isBot: Boolean
+    val isBot: Boolean,
+    val avatar: LeagueAvatarDto? = null
 ) {
     companion object {
         fun from(dto: LeagueParticipantDto): ParticipantResponse {
@@ -52,7 +54,8 @@ data class ParticipantResponse(
                 profileImageUrl = dto.profileImageUrl,
                 distance = dto.totalDistance,
                 isMe = dto.isMe,
-                isBot = dto.isBot
+                isBot = dto.isBot,
+                avatar = dto.avatar
             )
         }
     }
