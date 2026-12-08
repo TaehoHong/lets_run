@@ -1,0 +1,42 @@
+name: Avatar catalog preflight
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-production
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Inspect the database using read-only transactions
+        env:
+          SSHPASS: ${{ secrets.DEPLOY_PASSWORD }}
+          SERVER: ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}
+          PORT: ${{ vars.DEPLOY_PORT }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -eu
+          umask 077
+          : "${SSHPASS:?Missing DEPLOY_PASSWORD}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          remote_dir="$(sshpass -e ssh -o StrictHostKeyChecking=yes -p "$PORT" "$SERVER" 'umask 077; mktemp -d /home/taeho/avatar-catalog-preflight.XXXXXXXX')"
+          [[ "$remote_dir" =~ ^/home/taeho/avatar-catalog-preflight\.[[:alnum:]]{8}$ ]]
+          cleanup() {
+            sshpass -e ssh -o StrictHostKeyChecking=yes -p "$PORT" "$SERVER" "rm -rf -- '$remote_dir'"
+          }
+          trap cleanup EXIT
+          sshpass -e scp -r -o StrictHostKeyChecking=yes -P "$PORT" deploy/avatar-catalog-preflight.py src/main/resources/db/migration "$SERVER:$remote_dir/"
+          printf '%s\n' "$SSHPASS" | sshpass -e ssh -T -o StrictHostKeyChecking=yes -p "$PORT" "$SERVER" \
+            "sudo -k -S -p '' flock -n /run/lock/avatar-catalog-release.lock python3 '$remote_dir/avatar-catalog-preflight.py' '$remote_dir/migration'"
