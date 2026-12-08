@@ -29,10 +29,39 @@ def site_database():
     return values
 
 
+def sql_client():
+    for name in ("mariadb", "mysql"):
+        path = shutil.which(name)
+        if path:
+            return [path]
+    result = subprocess.run(
+        ["docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
+        text=True, capture_output=True,
+    )
+    require(result.returncode == 0, "Docker image inventory unavailable")
+    images = [
+        image for image in result.stdout.splitlines()
+        if re.fullmatch(r"(?:docker.io/library/)?mariadb:[a-zA-Z0-9][a-zA-Z0-9_.-]*", image)
+    ]
+    require(images, "SQL client unavailable on host and in cached MariaDB images")
+    image = images[0]
+    dump = subprocess.run(
+        ["docker", "run", "--rm", "--pull=never", "--network", "none",
+         "--entrypoint", "mariadb-dump", image, "--version"],
+        text=True, capture_output=True,
+    )
+    require(dump.returncode == 0, "SQL backup client unavailable in cached MariaDB image")
+    print(f"Using cached MariaDB client image {image}")
+    return [
+        "docker", "run", "--rm", "--pull=never", "--network", "running-dev",
+        "-i", "-e", "MYSQL_PWD", "--entrypoint", "mariadb", image,
+    ]
+
+
 def sql(client, values, statement):
     result = subprocess.run(
         [
-            client, "--batch", "--skip-column-names", "--connect-timeout=8",
+            *client, "--batch", "--skip-column-names", "--connect-timeout=8",
             "-h", values["DB_HOST"], "-P", "3306", "-u", values["DB_USER"], "running",
         ],
         input=f"START TRANSACTION READ ONLY;\n{statement}\nROLLBACK;\n",
@@ -111,12 +140,10 @@ def check_catalog(query):
         numbers = [expected[row[:2]] for row in rows if row[0] == kind]
         require(numbers == sorted(numbers), f"{kind} item ID order does not match the approved sequence")
     require(prices == Counter({("FREE", "0"): 18, ("COMMON", "1000"): 38}), "catalog tier or price counts differ")
-    require(shutil.which("mariadb-dump") or shutil.which("mysqldump"), "SQL backup client unavailable")
-
-
 def main():
-    client = shutil.which("mariadb") or shutil.which("mysql")
-    require(client, "SQL client unavailable")
+    client = sql_client()
+    if len(client) == 1:
+        require(shutil.which("mariadb-dump") or shutil.which("mysqldump"), "SQL backup client unavailable")
     values = site_database()
 
     def query(statement):
