@@ -4,6 +4,7 @@ set -euo pipefail
 APP_DIR="/home/taeho/app"
 NGINX_CONF="/etc/nginx/sites-available/dev-runtaeho"
 
+BUILD_DIR="${BUILD_DIR:-$APP_DIR}"
 BLUE_PORT="12642"
 GREEN_PORT="12644"
 VERSION="${1:-}"
@@ -13,7 +14,7 @@ if [[ -z "$VERSION" ]]; then
     exit 2
 fi
 
-if [[ ! -f "$APP_DIR/.env" || ! -f "$APP_DIR/Dockerfile" || ! -f "$APP_DIR/running-1.0.0.jar" ]]; then
+if [[ ! -f "$APP_DIR/.env" || ! -f "$BUILD_DIR/Dockerfile" || ! -f "$BUILD_DIR/running-1.0.0.jar" ]]; then
     echo "Missing /home/taeho/app/.env, Dockerfile, or running-1.0.0.jar" >&2
     exit 1
 fi
@@ -45,7 +46,7 @@ next_container="running_back_${next_color}"
 image="running-back:${VERSION}"
 
 echo "[1/6] Build image: $image"
-docker build --build-arg JAR_FILE=running-1.0.0.jar -t "$image" "$APP_DIR"
+docker build --build-arg JAR_FILE=running-1.0.0.jar -t "$image" "$BUILD_DIR"
 
 echo "[2/6] Start $next_color container"
 docker rm -f "$next_container" >/dev/null 2>&1 || true
@@ -71,20 +72,31 @@ done
 
 if [[ "${health_ok:-false}" != "true" ]]; then
     echo "$next_color health check failed. Keeping $active_color active." >&2
-    docker logs "$next_container" --tail 200 >&2 || true
+    # Application logs may contain private data. Inspect them only on the host.
     docker rm -f "$next_container" >/dev/null 2>&1 || true
     exit 1
 fi
 
+if [[ -n "${VERIFY_SHA:-}" ]]; then
+    actual=$(docker exec "$next_container" sha256sum /app/app.jar | cut -d' ' -f1)
+    if [[ "$actual" != "$VERIFY_SHA" ]] ||
+        [[ $(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${next_port}/api/v1/terms") != 401 ]]; then
+        echo "Candidate verification failed. Keeping $active_color active." >&2
+        docker rm -f "$next_container" >/dev/null
+        exit 1
+    fi
+fi
+
 echo "[4/6] Switch Nginx to $next_color"
 sudo sed -i -E "s#proxy_pass http://127\\.0\\.0\\.1:(${BLUE_PORT}|${GREEN_PORT});#proxy_pass http://127.0.0.1:${next_port};#" "$NGINX_CONF"
-if ! sudo nginx -t; then
+if ! sudo nginx -t || ! sudo systemctl reload nginx; then
     echo "Nginx config check failed. Rolling back proxy_pass." >&2
     sudo sed -i -E "s#proxy_pass http://127\\.0\\.0\\.1:(${BLUE_PORT}|${GREEN_PORT});#proxy_pass http://127.0.0.1:${active_port};#" "$NGINX_CONF"
+    sudo nginx -t
+    sudo systemctl reload nginx
     docker rm -f "$next_container" >/dev/null 2>&1 || true
     exit 1
 fi
-sudo systemctl reload nginx
 
 echo "[5/6] Verify Nginx"
 for _ in $(seq 1 15); do

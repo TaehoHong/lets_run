@@ -104,7 +104,7 @@ Garmin Push URL의 인증 호환과 프록시 로그 경계는 [Nginx 설정](..
 | 집계·재화 예제 | `./gradlew test --tests "*RunningStatisticsTest" --tests "*UserPointHistoryServicePaginationTest"` | 각 클래스의 조건 |
 | DB·HTTP 경계 | [DB 테스트 구성](../src/test/kotlin/com/example/running/domain/running/service/RunningAcceptanceDatabaseTest.kt) / [HTTP 테스트 구성](../src/test/kotlin/com/example/running/domain/running/controller/CompletedRunningHttpTest.kt) | 접속·설정·소유 데이터 조건을 해당 테스트에서 확인 |
 | 컴파일·패키징 | `./gradlew compileKotlin compileTestKotlin`; `./gradlew bootJar` | Gradle/KSP·JDK 설정; compileTestKotlin은 테스트 소스 컴파일이며 테스트를 실행하지 않음 |
-| 배포 | [배포 스크립트](../deploy/blue-green-deploy.sh) | 서버·컨테이너·Nginx 실행 범위 |
+| 배포 | [GitHub 수동 배포와 복구](../deploy/README.md) · [배포 스크립트](../deploy/blue-green-deploy.sh) | 서버·컨테이너·Nginx 실행 범위 |
 
 Nginx 인증 전달·대용량 body·비밀 로그 회귀는 설치된 Nginx가 있는 환경에서
 `NGINX_BIN=/usr/sbin/nginx python3 deploy/nginx/test_garmin_webhook_proxy.py`로 실행한다.

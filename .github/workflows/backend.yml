@@ -1,0 +1,45 @@
+name: Backend build and deploy
+run-name: ${{ inputs.deploy && 'Deploy production' || 'Verify backend' }} · ${{ github.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the tested main commit to production
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ inputs.deploy && 'production' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  backend:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: ${{ inputs.deploy && 'production' || 'verification' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: ./gradlew --no-daemon build
+      - run: python3 deploy/test_release.py
+      - name: Deploy and verify
+        if: inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PASSWORD: ${{ secrets.DEPLOY_PASSWORD }}
+          SUDO_PASSWORD: ${{ secrets.SUDO_PASSWORD }}
+        run: bash deploy/send-release.sh
