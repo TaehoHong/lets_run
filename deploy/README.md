@@ -10,33 +10,16 @@ Settings → Environments → production에서 main만 허용한다. 환경 변�
 
 | Secret | 값 |
 | --- | --- |
-| DEPLOY_PASSWORD | 서버 SSH 로그인 암호 |
+| DEPLOY_PASSWORD | 서버 SSH 로그인과 sudo에 공통으로 사용하는 암호 |
 | GOOGLE_CREDENTIAL_JSON | GoogleCredential.json |
 | APPLE_CREDENTIAL_JSON | AppleCredential.json |
 | APPLE_OAUTH_PRIVATE_KEY | AppleOAuthPrivateKey.p8 전체 내용과 줄바꿈 |
 
-## 서버에서 한 번 설정할 sudo 권한
+## 서버 인증
 
-[권한 파일](runtaeho-sudoers)은 저장소의 [스크립트 참고본](blue-green-deploy.sh)이 사용하는 명령 인자까지 제한한다. 서버의 taeho 계정으로 다음을 확인한다.
+SSH 계정에 기존 배포 스크립트를 sudo로 실행할 권한이 있어야 한다. SSH 로그인과 sudo 암호가 같고 터미널 없이 sudo -S 인증이 가능한 서버를 전제로 한다. Actions는 DEPLOY_PASSWORD를 SSH 표준 입력으로 전달한다. 별도 sudo 시크릿이나 NOPASSWD 설정은 필요하지 않다.
 
-```bash
-cd /home/taeho/app
-grep -n sudo blue-green-deploy.sh
-command -v sed nginx systemctl
-```
-
-실제 스크립트와 경로가 일치하면 권한 파일을 검토한 뒤 설치한다. 아래는 저장소 루트에서 서버로 해당 파일을 별도로 복사해 둔 경우다. Actions는 권한 파일을 전송하거나 설치하지 않는다.
-
-```bash
-sudo visudo -cf ~/runtaeho-sudoers
-sudo install -o root -g root -m 0440 ~/runtaeho-sudoers /etc/sudoers.d/runtaeho
-sudo visudo -c
-sudo -k
-sudo -n nginx -t
-sudo -l
-```
-
-목록에서 두 포트 전환, nginx -t, systemctl reload nginx에 NOPASSWD가 표시되는지 확인한다. 실제 스크립트의 sed 표현식이나 경로가 다르면 정확한 인자에 맞춰 수정한다. 임의의 sed 실행이나 사용자가 수정 가능한 배포 스크립트 전체에 root 권한을 허용하지 않는다. SSH 계정에 Docker 제어 권한이 있으면 호스트 관리자에 준하는 접근이 가능하므로 main과 production 환경 접근 권한도 관리한다.
+배포 스크립트 전체가 root로 실행된다. 서버에서 스크립트와 상위 디렉터리를 수정할 수 있는 계정, GitHub main 및 production 환경에 접근할 수 있는 계정을 제한한다.
 
 ## 실행 범위
 

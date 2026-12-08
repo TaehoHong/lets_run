@@ -52,5 +52,6 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 build/libs/running-1.0.0.jar
           sshpass -e scp -o StrictHostKeyChecking=yes -P "$PORT" build/libs/running-1.0.0.jar "$SERVER:/home/taeho/app/running-1.0.0.jar.tmp"
-          sshpass -e ssh -o StrictHostKeyChecking=yes -p "$PORT" "$SERVER" \
-            "umask 077 && cd /home/taeho/app && mv running-1.0.0.jar.tmp running-1.0.0.jar && ./blue-green-deploy.sh $GITHUB_SHA > ~/deploy-$GITHUB_RUN_ID.log 2>&1"
+          printf '%s\n' "$SSHPASS" | sshpass -e ssh -T -o StrictHostKeyChecking=yes -p "$PORT" "$SERVER" \
+            "umask 077 && cd /home/taeho/app && mv running-1.0.0.jar.tmp running-1.0.0.jar && \
+             sudo -k -S -p '' ./blue-green-deploy.sh $GITHUB_SHA > ~/deploy-$GITHUB_RUN_ID.log 2>&1"
