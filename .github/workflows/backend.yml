@@ -1,19 +1,13 @@
-name: Backend build and deploy
-run-name: ${{ inputs.deploy && 'Deploy production' || 'Verify backend' }} · ${{ github.sha }}
+name: Deploy backend
+run-name: Deploy production · ${{ github.sha }}
 on:
   workflow_dispatch:
-    inputs:
-      deploy:
-        description: Deploy the tested main commit to production
-        required: true
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: backend-${{ inputs.deploy && 'production' || github.run_id }}
+  group: backend-production
   cancel-in-progress: false
 
 jobs:
@@ -21,7 +15,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    environment: ${{ inputs.deploy && 'production' || 'verification' }}
+    environment: production
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -31,7 +25,6 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Prepare login resources for the production JAR
-        if: inputs.deploy
         env:
           GOOGLE_JSON: ${{ secrets.GOOGLE_CREDENTIAL_JSON }}
           APPLE_JSON: ${{ secrets.APPLE_CREDENTIAL_JSON }}
@@ -49,7 +42,6 @@ jobs:
           printf '%s\n' "$APPLE_KEY" > "$dir/AppleOAuthPrivateKey.p8"
       - run: ./gradlew --no-daemon build
       - name: Upload JAR and run the installed deployment script
-        if: inputs.deploy
         env:
           GH_TOKEN: ${{ github.token }}
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}

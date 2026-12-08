@@ -1,6 +1,6 @@
 # 백엔드 수동 배포
 
-[Actions](https://github.com/TaehoHong/lets_run/actions/workflows/backend.yml)에서 **Run workflow → main**을 선택한다. 기본값은 Gradle 빌드와 테스트만 실행한다. 운영 배포 시 **Deploy the tested main commit to production**을 체크한다.
+[Actions](https://github.com/TaehoHong/lets_run/actions/workflows/backend.yml)에서 **Run workflow → main**을 선택한다. **Run workflow를 누르면 운영 배포가 시작된다.** Gradle 빌드와 테스트가 성공하면 JAR을 전송한다. push만으로는 실행되지 않는다.
 
 ## production 환경 설정
 
