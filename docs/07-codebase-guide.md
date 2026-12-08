@@ -53,6 +53,13 @@
 
 기존 controller → service → repository의 실제 호출 관계를 따라 변경한다. 도메인 간 기록·재화·리그 영향은 기존 서비스 경계에서 확인한다. 클라이언트 연동 계약은 [워치 기록 원본](../../runtaeho_app/src/features/watchSync/README.md)과 폰 service의 호출을 연결해 확인한다.
 
+### 사용자 약관
+
+- 인증된 `GET /api/v1/terms`와 `PATCH /api/v1/users/agreement`는 [UserAgreementService](../src/main/kotlin/com/example/running/domain/user/service/UserAgreementService.kt)의 사용자별 활성 배정 약관을 공유한다. 설정의 `GET /api/v1/terms?catalog=true`는 기존 전체 카탈로그를 반환한다.
+- 동의 화면은 GET의 `terms`와 함께 받은 `snapshot`을 PATCH의 `requests`와 함께 보낸다. 스냅샷은 사용자와 현재 대상의 ID·유형·버전·링크·필수 여부를 묶는다. 저장 경로는 [배정 행과 약관을 조회하며 잠그고](../src/main/kotlin/com/example/running/domain/user/repository/UserAgreementRepository.kt) 현재 대상과 요청 ID가 일치하며 필수 대상에 동의했는지 확인한 뒤 최초 동의만 기록한다. 잘못된 입력은 400, 대상이나 스냅샷 변경은 409다.
+- 동의용 GET의 각 항목은 저장된 `isAgreed`를 반환한다. 저장된 동의에 `false`를 제출하면 철회 없이 409 `TERM_AGREEMENT_STATE_CHANGED`를 반환한다. 앱은 이 코드 또는 문서 변경 코드 `TERM_AGREEMENT_CHANGED`에서 최신 상태를 조회한다. 같은 동의를 재시도하면 기존 동의 시각을 유지한다. 현재 배정으로 동의할 수 없는 경우는 409 `TERM_AGREEMENT_UNAVAILABLE`로 구분한다.
+- 기존 요청은 스냅샷 없이 동일 ID 전체를 제출할 수 있다. ID를 유지한 문서 변경은 이 요청으로 감지할 수 없다. 앱은 유형별 한 문서를 표시하므로 중복 유형은 저장을 거절한다. 활성 배정이 없거나 비활성 필수 배정이 미동의인 경우도 거절한다. 신규 배정과 토큰 발급의 필수 동의 확인은 기존 정책을 따른다. 토큰의 동의 판정은 비활성 필수를 포함하며 필수 배정이 비어 있으면 참이다.
+
 ### 알림 푸시 배치
 
 - [NotificationMessages](../src/main/kotlin/com/example/running/domain/notification/service/NotificationMessages.kt)는 시스템 알림 생성 시 활성 DB 언어별 제목과 본문을 [메시지 리소스](../src/main/resources/i18n)에서 렌더링해 저장한다. 언어별 파일 이름은 `notifications_<locale>.properties`이며 누락된 키는 한국어 기본 파일을 사용한다. 언어 활성화는 기존 `language` 카탈로그가, 공지 번역은 운영자 입력이 소유한다.
@@ -88,6 +95,7 @@ Garmin Push URL의 인증 호환과 프록시 로그 경계는 [Nginx 설정](..
 | 리그 구간 이탈 푸시 | `./gradlew test --rerun-tasks --tests '*LeagueRankChangeServiceTest' --tests '*RunningAcceptanceDatabaseTest' --tests '*NotificationDatabaseTest'` | 격리 MariaDB의 `GARMIN_TEST_DB_URL`과 `NOTIFICATION_TEST_DB_URL`을 지정한다. 동시 추월로 컷라인에서 밀린 두 대상, 거리 롤백 후 이벤트 미처리, 큐 오류 격리, 진행 중 중복 차단을 확인한다. |
 | 전체 빌드 | `./gradlew build` | 프로젝트 build task와 그 의존 task |
 | 로그인 수단 보존 | `./gradlew test --tests "*UserAccountServiceTest" --tests "*UserAccountHttpTest" --tests "*UserAccountDatabaseTest"` | [service 회귀](../src/test/kotlin/com/example/running/domain/user/service/UserAccountServiceTest.kt) / [HTTP 계약](../src/test/kotlin/com/example/running/domain/user/controller/UserAccountHttpTest.kt). [DB 동시성](../src/test/kotlin/com/example/running/domain/user/service/UserAccountDatabaseTest.kt)은 `USER_ACCOUNT_TEST_DB_URL=jdbc:mariadb://127.0.0.1:<격리 포트>/(test_* 또는 *_test)`와 기존 앱 테이블·account_type 데이터가 필요하다. 선택 환경 변수는 `USER_ACCOUNT_TEST_DB_USERNAME`/`USER_ACCOUNT_TEST_DB_PASSWORD`; schema 생성 없이 DML fixture/cleanup만 실행하며 URL 미설정 시 건너뛴다. |
+| 사용자별 약관 동의 | `./gradlew test --tests "*TermAgreementHttpTest"` | [HTTP 계약](../src/test/kotlin/com/example/running/domain/term/controller/TermAgreementHttpTest.kt)은 인증 사용자별 GET·카탈로그, 오래된 스냅샷과 잘못된 대상 거절, 기존 PATCH·재시도 호환을 검증한다. 저장소와 HTTP 요청의 인증 사용자 컨텍스트는 테스트에서 제공한다. |
 | 기록 수락·검증 | `./gradlew test --tests "*CompletedRunningServiceTest" --tests "*RunningValidationServiceTest"` | 해당 단위 테스트 |
 | 구간 센서 저장·HTTP | `./gradlew test --tests "*CompletedRunningServiceTest" --tests "*CompletedRunningHttpTest" --tests "*RunningImportServiceGpsTest" --tests "*GarminActivityMapperTest"` | 서로 다른 구간 값의 저장·전체 합계 보존, 기존 JSON/optional items 바인딩·잘못된 합계 거부·원본 GPS 보존. 저장소 대역 사용 여부는 각 테스트를 따른다. |
 | 연동 로그 예제 | `./gradlew test --tests "*GarminLoggingTest"` | Garmin 로깅 테스트의 대상 범위 |

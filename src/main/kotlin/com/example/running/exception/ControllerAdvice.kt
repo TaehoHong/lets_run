@@ -42,6 +42,9 @@ class ControllerAdvice {
         if (request.requestURI.startsWith("/api/v1/running")) {
             return ResponseEntity(RunningValidationException(RunningValidationReason.RUNNING_INVALID_METRICS).response(), HttpStatus.BAD_REQUEST)
         }
+        if (request.method == "PATCH" && request.requestURI == "/api/v1/users/agreement") {
+            return handleApiException(ApiException(ApiError.INVALID_TERM_AGREEMENT))
+        }
         return ResponseEntity(ErrorResponse(ex.message ?: "Invalid request"), HttpStatus.INTERNAL_SERVER_ERROR)
     }
 

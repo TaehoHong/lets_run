@@ -3,8 +3,8 @@ package com.example.running.domain.user.repository
 import com.example.running.domain.term.entity.QTerm.Companion.term
 import com.example.running.domain.user.entity.QUserAgreement.Companion.userAgreement
 import com.example.running.domain.user.entity.UserAgreement
-import com.querydsl.core.group.GroupBy.groupBy
 import com.querydsl.jpa.impl.JPAQueryFactory
+import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.stereotype.Repository
 
@@ -13,7 +13,7 @@ interface UserAgreementRepository: JpaRepository<UserAgreement, Long>, QUserAgre
 }
 
 interface QUserAgreementRepository {
-    fun findTermIdToUserAgreementMapByUserId(userId: Long): Map<Int, UserAgreement>
+    fun findAssignedByUserId(userId: Long, forUpdate: Boolean = false): List<UserAgreement>
     fun findAllIsAgreedByUserIdAndIsRequired(userId: Long, isRequired: Boolean): List<Boolean>
 }
 
@@ -32,14 +32,14 @@ class QUserAgreementRepositoryImpl(
             ).fetch()
     }
 
-    override fun findTermIdToUserAgreementMapByUserId(userId: Long): Map<Int, UserAgreement> {
-        return queryFactory.from(userAgreement)
-            .innerJoin(userAgreement.term, term)
-            .where(
-                userAgreement.user.id.eq(userId),
-                term.isEnabled.isTrue
-            ).transform(
-                groupBy(term.id).`as`(userAgreement)
-            )
+    override fun findAssignedByUserId(userId: Long, forUpdate: Boolean): List<UserAgreement> {
+        val query = queryFactory.selectFrom(userAgreement)
+            .innerJoin(userAgreement.term, term).fetchJoin()
+            .where(userAgreement.user.id.eq(userId))
+            .orderBy(term.id.asc())
+        if (forUpdate) {
+            query.setLockMode(LockModeType.PESSIMISTIC_WRITE)
+        }
+        return query.fetch()
     }
 }

@@ -17,7 +17,7 @@ class UserAgreementController(
     @PatchMapping
     fun patchAll(@RequestBody requests: PatchUserAgreementRequests) {
         authenticateWithUser { userId ->
-            userAgreementService.patch(userId, requests.requests)
+            userAgreementService.patch(userId, requests)
         }
     }
 }

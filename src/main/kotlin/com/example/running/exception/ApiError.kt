@@ -14,6 +14,10 @@ enum class ApiError(val status: HttpStatus, val message: String, val code: Strin
     // User
     NOT_FOUND_USER(HttpStatus.NOT_FOUND, "Not Found User"),
     LAST_ACCOUNT_CANNOT_DISCONNECT(HttpStatus.BAD_REQUEST, "마지막 계정은 해제할 수 없습니다.", "LAST_ACCOUNT_CANNOT_DISCONNECT"),
+    INVALID_TERM_AGREEMENT(HttpStatus.BAD_REQUEST, "약관 동의 항목을 확인해주세요.", "INVALID_TERM_AGREEMENT"),
+    TERM_AGREEMENT_CHANGED(HttpStatus.CONFLICT, "약관이 변경되었습니다. 새 약관을 확인해주세요.", "TERM_AGREEMENT_CHANGED"),
+    TERM_AGREEMENT_STATE_CHANGED(HttpStatus.CONFLICT, "저장된 약관 동의 상태를 다시 확인해주세요.", "TERM_AGREEMENT_STATE_CHANGED"),
+    TERM_AGREEMENT_UNAVAILABLE(HttpStatus.CONFLICT, "현재 약관에 동의할 수 없습니다.", "TERM_AGREEMENT_UNAVAILABLE"),
 
 
     // Shoe
