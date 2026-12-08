@@ -1,6 +1,14 @@
 name: Avatar catalog preflight
 on:
   workflow_dispatch:
+    inputs:
+      phase:
+        description: Read-only check or approved staged Flyway migration
+        type: choice
+        options:
+          - check
+          - apply
+        default: check
 
 permissions:
   contents: read
@@ -13,22 +21,38 @@ jobs:
   preflight:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     environment: production
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Inspect the database using read-only transactions
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        if: inputs.phase == 'apply'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Package repository Flyway and database runtime dependencies
+        if: inputs.phase == 'apply'
+        run: |
+          set -eu
+          ./gradlew --no-daemon bootJar
+          mkdir -p "$RUNNER_TEMP/avatar-catalog/lib"
+          unzip -jq build/libs/running-1.0.0.jar 'BOOT-INF/lib/flyway-*.jar' 'BOOT-INF/lib/mariadb-java-client-*.jar' 'BOOT-INF/lib/gson-*.jar' 'BOOT-INF/lib/jackson-*.jar' 'BOOT-INF/lib/slf4j-api-*.jar' 'BOOT-INF/lib/jna-*.jar' -d "$RUNNER_TEMP/avatar-catalog/lib"
+          javac --release 17 -cp "$RUNNER_TEMP/avatar-catalog/lib/*" \
+            -d "$RUNNER_TEMP/avatar-catalog/lib" deploy/AvatarCatalogMigration.java
+      - name: Run gated catalog operation
         env:
           SSHPASS: ${{ secrets.DEPLOY_PASSWORD }}
           SERVER: ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}
           PORT: ${{ vars.DEPLOY_PORT }}
           KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          PHASE: ${{ inputs.phase }}
         run: |
           set -eu
           umask 077
           : "${SSHPASS:?Missing DEPLOY_PASSWORD}"
+          [[ "$PHASE" == check || "$PHASE" == apply ]]
           mkdir -p ~/.ssh
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           remote_dir="$(sshpass -e ssh -o StrictHostKeyChecking=yes -p "$PORT" "$SERVER" 'umask 077; mktemp -d /home/taeho/avatar-catalog-preflight.XXXXXXXX')"
@@ -37,6 +61,10 @@ jobs:
             sshpass -e ssh -o StrictHostKeyChecking=yes -p "$PORT" "$SERVER" "rm -rf -- '$remote_dir'"
           }
           trap cleanup EXIT
-          sshpass -e scp -r -o StrictHostKeyChecking=yes -P "$PORT" deploy/avatar-catalog-preflight.py src/main/resources/db/migration "$SERVER:$remote_dir/"
+          files=(deploy/avatar-catalog-preflight.py src/main/resources/db/migration)
+          if [[ "$PHASE" == apply ]]; then
+            files+=("$RUNNER_TEMP/avatar-catalog/lib")
+          fi
+          sshpass -e scp -r -o StrictHostKeyChecking=yes -P "$PORT" "${files[@]}" "$SERVER:$remote_dir/"
           printf '%s\n' "$SSHPASS" | sshpass -e ssh -T -o StrictHostKeyChecking=yes -p "$PORT" "$SERVER" \
-            "sudo -k -S -p '' flock -n /run/lock/avatar-catalog-release.lock python3 '$remote_dir/avatar-catalog-preflight.py' '$remote_dir/migration'"
+            "sudo -k -S -p '' flock -n /run/lock/avatar-catalog-release.lock env CATALOG_PHASE='$PHASE' CATALOG_RUN_ID='$GITHUB_RUN_ID' python3 '$remote_dir/avatar-catalog-preflight.py' '$remote_dir/migration'"
