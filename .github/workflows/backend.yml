@@ -41,39 +41,16 @@ jobs:
           printf '%s' "$APPLE_JSON" > "$dir/AppleCredential.json"
           printf '%s\n' "$APPLE_KEY" > "$dir/AppleOAuthPrivateKey.p8"
       - run: ./gradlew --no-daemon build
-      - name: Upload JAR and run the installed deployment script
+      - name: Copy JAR and run server deployment
         env:
-          GH_TOKEN: ${{ github.token }}
-          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
-          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
-          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
-          DEPLOY_PASSWORD: ${{ secrets.DEPLOY_PASSWORD }}
-          SUDO_PASSWORD: ${{ secrets.SUDO_PASSWORD }}
+          SSHPASS: ${{ secrets.DEPLOY_PASSWORD }}
+          SERVER: ${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}
+          PORT: ${{ vars.DEPLOY_PORT }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
         run: |
-          set -euo pipefail
-          : "${DEPLOY_PASSWORD:?Missing DEPLOY_PASSWORD}"
-          [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]] ||
-            { echo 'main changed. Start a new run.' >&2; exit 1; }
-          command -v sshpass >/dev/null || sudo apt-get install -y sshpass
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
-          opts=(-o "Port=$DEPLOY_PORT" -o "UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
-                -o StrictHostKeyChecking=yes -o PreferredAuthentications=password -o ConnectTimeout=15)
-          target="$DEPLOY_USER@$DEPLOY_HOST"
-          jar=running-1.0.0.jar
-          upload="$jar.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT.tmp"
-          chmod 600 "build/libs/$jar"
-          sshpass -d 3 scp "${opts[@]}" "build/libs/$jar" "$target:/home/taeho/app/$upload" 3<<<"$DEPLOY_PASSWORD"
-          remote='
-            set -euo pipefail
-            cd /home/taeho/app
-            test -r ./blue-green-deploy.sh
-            IFS= read -r password
-            sudo() { command sudo -k -S -p "" "$@" <<<"$password"; }
-            log=$(mktemp "$HOME/deploy.log.XXXXXXXX")
-            echo "Server deployment log: $log"
-            mv "$1" running-1.0.0.jar
-            source ./blue-green-deploy.sh "$2" > "$log" 2>&1
-          '
-          sshpass -d 3 ssh "${opts[@]}" "$target" "bash -c '$remote' deploy $upload $GITHUB_SHA" \
-            3<<<"$DEPLOY_PASSWORD" <<<"${SUDO_PASSWORD:-$DEPLOY_PASSWORD}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 build/libs/running-1.0.0.jar
+          sshpass -e scp -o StrictHostKeyChecking=yes -P "$PORT" build/libs/running-1.0.0.jar "$SERVER:/home/taeho/app/running-1.0.0.jar.tmp"
+          sshpass -e ssh -o StrictHostKeyChecking=yes -p "$PORT" "$SERVER" \
+            "umask 077 && cd /home/taeho/app && mv running-1.0.0.jar.tmp running-1.0.0.jar && ./blue-green-deploy.sh $GITHUB_SHA > ~/deploy-$GITHUB_RUN_ID.log 2>&1"

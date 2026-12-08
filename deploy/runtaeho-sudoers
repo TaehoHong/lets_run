@@ -1,0 +1,4 @@
+# Match only the two proxy substitutions in blue-green-deploy.sh.
+taeho ALL=(root) NOPASSWD: /usr/bin/sed -i -E s\#proxy_pass http\://127\\\\.0\\\\.0\\\\.1\:(12642|12644);\#proxy_pass http\://127.0.0.1\:12642;\# /etc/nginx/sites-available/dev-runtaeho
+taeho ALL=(root) NOPASSWD: /usr/bin/sed -i -E s\#proxy_pass http\://127\\\\.0\\\\.0\\\\.1\:(12642|12644);\#proxy_pass http\://127.0.0.1\:12644;\# /etc/nginx/sites-available/dev-runtaeho
+taeho ALL=(root) NOPASSWD: /usr/sbin/nginx -t, /usr/bin/systemctl reload nginx
