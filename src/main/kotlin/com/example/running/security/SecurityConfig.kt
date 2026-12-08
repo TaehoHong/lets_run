@@ -68,6 +68,9 @@ class SecurityConfig(
                 authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/avatars/*/items").authenticated()
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/items").authenticated()
+                authorizeHttpRequests.requestMatchers(
+                    HttpMethod.GET, "/api/v1/item-catalog/items", "/api/v1/item-catalog/progress"
+                ).authenticated()
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/user-items").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/user-items").authenticated()

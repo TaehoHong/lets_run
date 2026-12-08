@@ -1,6 +1,6 @@
 package com.example.running.domain.avatar.service.dto
 
-import com.example.running.domain.avatar.entity.Item
+import com.example.running.domain.avatar.controller.dto.ItemTier
 
 class ItemDto (
     val id: Long,
@@ -9,15 +9,10 @@ class ItemDto (
     val filePath: String,
     val unityFilePath: String,
     val point: Int,
-    val isOwnedByUser: Boolean
-) {
-    constructor(item: Item, isOwnedByUser: Boolean): this(
-        id = item.id,
-        name = item.name,
-        filePath = item.filePath,
-        unityFilePath = item.unityFilePath,
-        point = item.point,
-        itemTypeDto = ItemTypeDto(item.itemType),
-        isOwnedByUser = isOwnedByUser
-    )
-}
+    val isOwnedByUser: Boolean,
+    val displayName: String,
+    val description: String?,
+    val tier: ItemTier,
+    val catalogNumber: String,
+    val isFree: Boolean,
+)

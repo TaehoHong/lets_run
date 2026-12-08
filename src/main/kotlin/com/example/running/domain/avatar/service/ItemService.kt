@@ -1,29 +1,41 @@
 package com.example.running.domain.avatar.service
 
 import com.example.running.domain.avatar.controller.dto.ItemSearchRequest
+import com.example.running.domain.avatar.controller.dto.ItemCatalogProgressResponse
 import com.example.running.domain.avatar.entity.Item
+import com.example.running.domain.avatar.repository.ItemCatalogRepository
 import com.example.running.domain.avatar.repository.ItemRepository
 import com.example.running.domain.avatar.service.dto.ItemDto
 import com.example.running.domain.common.dto.CursorResult
+import com.example.running.exception.ApiException
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
 @Service
 class ItemService(
-    private val itemRepository: ItemRepository
+    private val itemRepository: ItemRepository,
+    private val catalogRepository: ItemCatalogRepository,
 ) {
 
     @Transactional(readOnly = true)
     fun getItemDtoPage(userId: Long, itemSearchRequest: ItemSearchRequest): CursorResult<ItemDto> {
-        val content = itemRepository.findAllItemDtos(userId, itemSearchRequest.cursor, itemSearchRequest)
+        if (itemSearchRequest.size <= 0) {
+            throw ApiException("Size must be positive", HttpStatus.BAD_REQUEST)
+        }
+        val rows = catalogRepository.findItems(userId, itemSearchRequest)
+        val content = rows.take(itemSearchRequest.size)
+        return CursorResult(content, content.lastOrNull()?.id, rows.size > itemSearchRequest.size)
+    }
 
-        val cursor = content.lastOrNull()?.id
-
-        val hasNext = itemRepository.hasNext(userId, cursor, itemSearchRequest)
-
-
-        return CursorResult(content, cursor, hasNext)
-
+    @Transactional(readOnly = true)
+    fun getCatalogProgress(userId: Long): ItemCatalogProgressResponse {
+        val byItemType = catalogRepository.countByItemType(userId)
+        return ItemCatalogProgressResponse(
+            totalCount = byItemType.sumOf { it.totalCount },
+            ownedCount = byItemType.sumOf { it.ownedCount },
+            byItemType = byItemType,
+        )
     }
 
     @Transactional(readOnly = true)
