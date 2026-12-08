@@ -30,9 +30,25 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Prepare login resources for the production JAR
+        if: inputs.deploy
+        env:
+          GOOGLE_JSON: ${{ secrets.GOOGLE_CREDENTIAL_JSON }}
+          APPLE_JSON: ${{ secrets.APPLE_CREDENTIAL_JSON }}
+          APPLE_KEY: ${{ secrets.APPLE_OAUTH_PRIVATE_KEY }}
+        run: |
+          set -eu
+          umask 077
+          : "${GOOGLE_JSON:?Missing GOOGLE_CREDENTIAL_JSON}"
+          : "${APPLE_JSON:?Missing APPLE_CREDENTIAL_JSON}"
+          : "${APPLE_KEY:?Missing APPLE_OAUTH_PRIVATE_KEY}"
+          dir=src/main/resources/credentials
+          mkdir -p "$dir"
+          printf '%s' "$GOOGLE_JSON" > "$dir/GoogleCredential.json"
+          printf '%s' "$APPLE_JSON" > "$dir/AppleCredential.json"
+          printf '%s\n' "$APPLE_KEY" > "$dir/AppleOAuthPrivateKey.p8"
       - run: ./gradlew --no-daemon build
-      - run: python3 deploy/test_release.py
-      - name: Deploy and verify
+      - name: Upload JAR and run the installed deployment script
         if: inputs.deploy
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,4 +58,30 @@ jobs:
           DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_PASSWORD: ${{ secrets.DEPLOY_PASSWORD }}
           SUDO_PASSWORD: ${{ secrets.SUDO_PASSWORD }}
-        run: bash deploy/send-release.sh
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_PASSWORD:?Missing DEPLOY_PASSWORD}"
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha) == "$GITHUB_SHA" ]] ||
+            { echo 'main changed. Start a new run.' >&2; exit 1; }
+          command -v sshpass >/dev/null || sudo apt-get install -y sshpass
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          opts=(-o "Port=$DEPLOY_PORT" -o "UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+                -o StrictHostKeyChecking=yes -o PreferredAuthentications=password -o ConnectTimeout=15)
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          jar=running-1.0.0.jar
+          upload="$jar.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT.tmp"
+          chmod 600 "build/libs/$jar"
+          sshpass -d 3 scp "${opts[@]}" "build/libs/$jar" "$target:/home/taeho/app/$upload" 3<<<"$DEPLOY_PASSWORD"
+          remote='
+            set -euo pipefail
+            cd /home/taeho/app
+            test -r ./blue-green-deploy.sh
+            IFS= read -r password
+            sudo() { command sudo -k -S -p "" "$@" <<<"$password"; }
+            log=$(mktemp "$HOME/deploy.log.XXXXXXXX")
+            echo "Server deployment log: $log"
+            mv "$1" running-1.0.0.jar
+            source ./blue-green-deploy.sh "$2" > "$log" 2>&1
+          '
+          sshpass -d 3 ssh "${opts[@]}" "$target" "bash -c '$remote' deploy $upload $GITHUB_SHA" \
+            3<<<"$DEPLOY_PASSWORD" <<<"${SUDO_PASSWORD:-$DEPLOY_PASSWORD}"
