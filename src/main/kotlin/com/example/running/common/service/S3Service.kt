@@ -52,7 +52,7 @@ class S3Service(
      */
     fun deleteProfileImage(imageUrl: String) {
         try {
-            val key = imageUrl.substringAfter("${s3Properties.bucket}.s3.amazonaws.com/")
+            val key = imageUrl.substringAfter("${s3Properties.bucket}.s3.amazonaws.com/").removePrefix("/")
 
             val deleteObjectRequest = DeleteObjectRequest.builder()
                 .bucket(s3Properties.bucket)

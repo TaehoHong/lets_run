@@ -15,8 +15,6 @@ class UserItemService(
     private val userItemRepository: UserItemRepository,
 ) {
 
-    private val defaultItemNames = listOf("New_Pant_02", "New_Cloth_10", "Normal_Hair9")
-
     @Transactional(readOnly = true)
     fun verifyUserNotHaveItems(userId: Long, itemIds: List<Long>) {
         userItemRepository.findAllItemIdByUserIdAndItemIds(userId, itemIds)
@@ -40,10 +38,6 @@ class UserItemService(
 
     @Transactional(rollbackFor = [Exception::class])
     fun createDefault(userId: Long): List<UserItem> {
-        return itemService.getAllByNames(defaultItemNames)
-            .map { UserItem(userId = userId, item = it) }
-            .let {
-                userItemRepository.saveAll(it)
-            }
+        return saveAll(userId, itemService.getDefaultItems())
     }
 }

@@ -32,11 +32,12 @@ class RunningRecordItemService(
             validation.validate(item.startDateTime, item.endDateTime, item.distance, item.durationSec,
                 item.cadence, item.heartRate, 0, receivedAt, item.gpsPoints)
         }
-        val stored = runningRecordItemRepository.findAllByRunningRecord_IdOrderByOrderIndexAsc(runningRecordId)
+        val byOrder = runningRecordItemRepository.findAllByRunningRecord_IdOrderByOrderIndexAsc(runningRecordId)
+            .groupByTo(mutableMapOf()) { it.orderIndex }
 
-        runningRecordItemDtos.filterNot { item ->
-            stored.any { existing -> matches(existing, item) }
-        }.map { item ->
+        runningRecordItemDtos.mapNotNull { item ->
+            val candidates = byOrder.getOrPut(item.orderIndex) { mutableListOf() }
+            if (candidates.any { matches(it, item) }) return@mapNotNull null
             RunningRecordItem(
                 runningRecord = record,
                 distance = item.distance,
@@ -49,7 +50,7 @@ class RunningRecordItemService(
                 startDatetime = item.startDateTime.withOffsetSameInstant(ZoneOffset.UTC).withNano(0),
                 endDatetime = item.endDateTime.withOffsetSameInstant(ZoneOffset.UTC).withNano(0),
                 gpsPointsJson = RunningRecordItemGpsCodec.encode(item.gpsPoints),
-            )
+            ).also { candidates.add(it) }
         }.let {
             runningRecordItemRepository.saveInBatch(it)
         }

@@ -123,6 +123,25 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     private fun item(name: String) = jdbc.queryForObject("SELECT id FROM item WHERE name = ?", Long::class.java, name)!!
 
     @Test
+    fun `new avatars follow active defaults while existing gear and unambiguous legacy choices stay put`() {
+        tx.executeWithoutResult { transaction ->
+            transaction.setRollbackOnly()
+            jdbc.update("UPDATE item SET is_active=0 WHERE name='Normal_Hair9'")
+            jdbc.update("UPDATE item SET is_default=1 WHERE name IN ('Normal_Hair1','New_Cloth_01')")
+            val signup = User(0)
+            em.persist(signup)
+            service.createDefault(signup.id)
+            em.flush()
+            fun equipped(userId: Long) = jdbc.queryForList("""
+                SELECT i.name FROM item i JOIN user_item ui ON ui.item_id=i.id
+                JOIN avatar_user_item ai ON ai.user_item_id=ui.id WHERE ui.user_id=? ORDER BY i.item_type_id
+            """.trimIndent(), String::class.java, userId)
+            assertEquals(listOf("Normal_Hair1", "New_Cloth_10", "New_Pant_02"), equipped(signup.id))
+            assertEquals(listOf("Normal_Hair9", "New_Cloth_10", "New_Pant_02"), equipped(me.id))
+        }
+    }
+
+    @Test
     fun `replace keeps only my copy of a shared item and the dye survives a fresh read`() {
         tx.executeWithoutResult {
             em.persist(UserAccount(me, AccountTypeName.GOOGLE.id, "runner-${me.id}@example.test", null))

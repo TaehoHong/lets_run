@@ -12,7 +12,8 @@ interface ItemRepository: JpaRepository<Item, Long>, QItemRepository {
     @Query(value = "SELECT * FROM item WHERE id IN (:ids) AND is_active = 1 LOCK IN SHARE MODE", nativeQuery = true)
     fun findActiveForPurchase(@Param("ids") ids: Set<Long>): List<Item>
 
-    fun findAllByNameIn(names: List<String>): List<Item>
+    @Query(value = "SELECT * FROM item WHERE is_active = 1 AND is_default = 1 LOCK IN SHARE MODE", nativeQuery = true)
+    fun findActiveDefaults(): List<Item>
 }
 
 

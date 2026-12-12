@@ -3,19 +3,17 @@ package com.example.running.domain.shoe.repository
 import com.example.running.domain.shoe.entity.QShoe.Companion.shoe
 import com.example.running.domain.shoe.entity.Shoe
 import com.querydsl.core.BooleanBuilder
-import com.querydsl.core.types.dsl.Expressions
 import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.stereotype.Repository
 
 interface ShoeRepository: JpaRepository<Shoe, Long>, QShoeRepository {
-    fun findShoeByUserIdAndIsMainAndIsEnabledAndIsDeleted(userId: Long, main: Boolean, enabled: Boolean, deleted: Boolean): Shoe?
+    fun findFirstByUserIdAndIsMainTrueAndIsEnabledTrueAndIsDeletedFalseOrderByIdDesc(userId: Long): Shoe?
 }
 
 
 interface QShoeRepository {
-    fun findAll(userId: Long, isEnabled: Boolean?, cursor: Long?, size: Int): List<Shoe>
-    fun hasNext(userId: Long, isEnabled: Boolean?, id: Long): Boolean
+    fun findAll(userId: Long, isEnabled: Boolean?, cursor: Long?, limit: Long?): List<Shoe>
     fun updateIsMainByUserId(userId: Long, isMain: Boolean): Long
     fun updateIsMainByIdAndUserId(id:Long, userId: Long, isMain: Boolean): Long
     fun updateTotalDistanceById(id: Long, distance: Int): Long
@@ -25,19 +23,12 @@ interface QShoeRepository {
 @Repository
 class QShoeRepositoryImpl(private val queryFactory: JPAQueryFactory): QShoeRepository {
 
-    override fun findAll(userId: Long, isEnabled: Boolean?, cursor: Long?, size: Int): List<Shoe> {
+    override fun findAll(userId: Long, isEnabled: Boolean?, cursor: Long?, limit: Long?): List<Shoe> {
         return queryFactory.selectFrom(shoe)
             .where(getBooleanBuilder(userId, isEnabled, cursor))
             .orderBy(shoe.id.desc())
+            .apply { if (limit != null) limit(limit) }
             .fetch()
-    }
-
-    override fun hasNext(userId: Long, isEnabled: Boolean?, id: Long): Boolean {
-        return queryFactory.select(Expressions.TRUE)
-            .from(shoe)
-            .where(getBooleanBuilder(userId, isEnabled, id))
-            .orderBy(shoe.id.desc())
-            .fetchOne() ?: false
     }
 
 

@@ -13,8 +13,6 @@ import com.example.running.domain.user.repository.UserRepository
 import com.example.running.domain.user.service.dto.UserDto
 import com.example.running.exception.ApiError
 import com.example.running.exception.ApiException
-import io.github.oshai.kotlinlogging.KotlinLogging
-import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -27,8 +25,6 @@ class UserService(
     private val notificationService: NotificationService,
     private val garminConnectionService: GarminConnectionService,
 ) {
-    private val log = KotlinLogging.logger {}
-
     @Transactional(rollbackFor = [Exception::class])
     fun save(userCreationDto: UserCreationDto): User {
 
@@ -58,19 +54,20 @@ class UserService(
             ?:run{ throw ApiException(ApiError.NOT_FOUND_USER) }
     }
 
-    fun getById(id: Long): User {
-        return userRepository.findByIdOrNull(id)
-            ?:run { throw ApiException(ApiError.NOT_FOUND_USER) }
+    private fun activeUserForUpdate(id: Long): User {
+        return userRepository.findByIdForUpdate(id)?.takeIf { it.isEnabled && !it.isDeleted }
+            ?: throw ApiException(ApiError.NOT_FOUND_USER)
     }
 
     /**
      * 프로필 업데이트
      */
     @Transactional
-    fun updateProfile(userId: Long, nickname: String?, profileImageUrl: String?): User {
-        val user = getById(userId)
+    fun updateProfile(userId: Long, nickname: String?, profileImageUrl: String?): Pair<User, String?> {
+        val user = activeUserForUpdate(userId)
+        val previous = user.profileImageUrl?.takeIf { profileImageUrl != null && profileImageUrl != it }
         user.updateProfile(nickname, profileImageUrl)
-        return user
+        return user to previous
     }
 
     /**
@@ -78,8 +75,9 @@ class UserService(
      * App Store 요구사항: Apple 계정의 경우 토큰 해제 필수
      */
     @Transactional
-    fun withdraw(userId: Long) {
-        val user = getById(userId)
+    fun withdraw(userId: Long): String? {
+        val user = activeUserForUpdate(userId)
+        val previous = user.profileImageUrl
 
         // Apple 계정의 refresh token 해제
         revokeAppleTokens(userId)
@@ -94,28 +92,18 @@ class UserService(
 
         // 연결된 계정도 비활성화
         userAccountService.disableAllByUserId(userId)
+        return previous
     }
 
     /**
      * Apple 계정의 refresh token 해제
      */
     private fun revokeAppleTokens(userId: Long) {
-        val oAuthTokens = oAuthTokenService.findAllByUserId(userId)
-
-        oAuthTokens.forEach { token ->
-            val accountTypeId = token.userAccount.accountType.id
-
-            // Apple 계정(id=3)인 경우에만 토큰 해제
-            if (accountTypeId == AccountTypeName.APPLE.id) {
-                token.refreshToken?.let { refreshToken ->
-                    val success = appleTokenRevokeService.revokeToken(refreshToken)
-                    if (success) {
-                        log.info { "Apple token revoked for userId: $userId" }
-                    } else {
-                        log.warn { "Failed to revoke Apple token for userId: $userId" }
-                    }
-                }
-            }
+        val tokens = oAuthTokenService.findAllByUserId(userId)
+            .filter { it.userAccount.accountType.id == AccountTypeName.APPLE.id }
+            .mapNotNull { it.refreshToken }
+        if (tokens.isNotEmpty() && !appleTokenRevokeService.revokeTokens(tokens)) {
+            throw ApiException(ApiError.APPLE_TOKEN_REVOCATION_FAILED)
         }
     }
 }

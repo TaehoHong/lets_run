@@ -27,12 +27,6 @@ class RunningRecordService(
     fun save(runningRecord: RunningRecord): RunningRecord {
         return runningRecordRepository.save(runningRecord)
     }
-    
-    @Transactional(rollbackFor = [Exception::class])
-    fun endPreviousRecords(userId: Long) {
-        configurations.getOrCreateForUpdate(userId)
-        runningRecordRepository.updateIsEndById(true, userId)
-    }
 
     @Transactional(readOnly = true)
     fun getDtoCursorPage(userId: Long, request: RunningRecordSearchRequest): CursorResult<RunningRecordDto>  {
@@ -40,7 +34,7 @@ class RunningRecordService(
             .map { RunningRecordDto(it) }
 
         val cursor = runningRecordDtos.lastOrNull()?.id
-        val hasNext = runningRecordRepository.existsByCursor(userId, cursor, request)
+        val hasNext = cursor != null && runningRecordRepository.existsByCursor(userId, cursor, request)
 
         return CursorResult(runningRecordDtos, cursor, hasNext)
     }
@@ -123,12 +117,8 @@ class RunningRecordService(
             ?: throw ApiException(ApiError.NOT_AUTHORIZED)
     }
 
-    private fun getTotalDistanceByShoeId(shoeId: Long): Int {
-        return runningRecordRepository.findAllDistanceByShoeId(shoeId).sum()
-    }
-
     private fun updateShoeTotalDistance(shoeId: Long): Int {
-        val totalDistance = getTotalDistanceByShoeId(shoeId)
+        val totalDistance = Math.toIntExact(runningRecordRepository.sumDistanceByShoeId(shoeId))
         shoeService.updateTotalDistance(shoeId, totalDistance)
         return totalDistance
     }

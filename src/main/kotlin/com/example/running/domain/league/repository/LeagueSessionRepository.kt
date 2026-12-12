@@ -4,7 +4,6 @@ import com.example.running.domain.league.entity.LeagueTier
 import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.league.entity.QLeagueSession.Companion.leagueSession
 import com.example.running.domain.league.enums.LeagueSessionState
-import com.querydsl.core.BooleanBuilder
 import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Lock
@@ -32,8 +31,7 @@ interface LeagueSessionRepository : JpaRepository<LeagueSession, Long>, QLeagueS
 
 
 interface QLeagueSessionRepository {
-    fun findAllIdByStatus(state: LeagueSessionState, cursor: Long?, size: Long): List<Long>
-    fun hasNext(state: LeagueSessionState, cursor: Long?): Boolean
+    fun findAllIdByStatus(state: LeagueSessionState, cursor: Long?, size: Long, endingBy: OffsetDateTime?): List<Long>
     fun findActiveByTierIdContaining(tierId: Int, now: OffsetDateTime): LeagueSession?
 }
 
@@ -43,25 +41,17 @@ class QLeagueSessionRepositoryImpl(
     private val queryFactory: JPAQueryFactory
 ): QLeagueSessionRepository {
 
-    override fun findAllIdByStatus(state: LeagueSessionState, cursor: Long?, size: Long): List<Long> {
+    override fun findAllIdByStatus(state: LeagueSessionState, cursor: Long?, size: Long, endingBy: OffsetDateTime?): List<Long> {
         return queryFactory.select(leagueSession.id)
             .from(leagueSession)
-            .where(getWhereClause(state, cursor))
+            .where(
+                leagueSession.state.eq(state),
+                cursor?.let { leagueSession.id.gt(it) },
+                endingBy?.let { leagueSession.endDatetime.loe(it) }
+            )
             .orderBy(leagueSession.id.asc())
             .limit(size)
             .fetch()
-
-    }
-
-    override fun hasNext(state: LeagueSessionState, cursor: Long?): Boolean {
-
-        if(cursor == null) return false
-
-        return queryFactory.select(leagueSession.id)
-            .from(leagueSession)
-            .where(getWhereClause(state, cursor))
-            .limit(1)
-            .fetchOne() != null
     }
 
     override fun findActiveByTierIdContaining(tierId: Int, now: OffsetDateTime): LeagueSession? {
@@ -77,13 +67,5 @@ class QLeagueSessionRepositoryImpl(
                 leagueSession.id.desc()
             )
             .fetchFirst()
-    }
-
-    private fun getWhereClause(status: LeagueSessionState, cursor: Long?): BooleanBuilder {
-        return BooleanBuilder(leagueSession.state.eq(status)).apply {
-            cursor?.also {
-                this.and(leagueSession.id.gt(it))
-            }
-        }
     }
 }

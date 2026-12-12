@@ -6,7 +6,6 @@ import com.example.running.domain.league.enums.PromotionStatus
 import com.example.running.domain.league.repository.LeagueTierRepository
 import com.example.running.domain.league.repository.UserLeagueInfoRepository
 import com.example.running.domain.league.service.dto.LeagueProfileDto
-import com.example.running.domain.user.entity.User
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -22,26 +21,8 @@ class UserLeagueInfoService(
     }
 
     @Transactional(rollbackFor = [Exception::class])
-    fun createUserLeagueInfo(user: User): UserLeagueInfo {
-        val existingInfo = userLeagueInfoRepository.findByUserId(user.id)
-        if (existingInfo != null) {
-            return existingInfo
-        }
-
-        val bronzeTier = leagueTierRepository.findById(LeagueTierType.BRONZE.id)
-            .orElseThrow { RuntimeException("브론즈 티어를 찾을 수 없습니다") }
-
-        val userLeagueInfo = UserLeagueInfo(
-            user = user,
-            currentTier = bronzeTier
-        )
-
-        return userLeagueInfoRepository.save(userLeagueInfo)
-    }
-
-    @Transactional(rollbackFor = [Exception::class])
-    fun getOrCreateUserLeagueInfo(user: User): UserLeagueInfo {
-        return getUserLeagueInfo(user.id) ?: createUserLeagueInfo(user)
+    fun ensureProfile(userId: Long) {
+        userLeagueInfoRepository.ensureProfile(userId, LeagueTierType.BRONZE.id)
     }
 
     @Transactional(rollbackFor = [Exception::class])

@@ -47,7 +47,7 @@ class UserAccountService(
         // 활성화된 계정만 확인 (탈퇴한 계정은 제외)
         userAccountRepository.existsByEmailAndIsDeletedFalse(email)
             .alsoIfTrue {
-                throw RuntimeException("이미 존재하는 이메일입니다.")
+                throw ApiException(ApiError.ACCOUNT_ALREADY_IN_USE)
             }
     }
 

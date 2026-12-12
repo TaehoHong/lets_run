@@ -9,7 +9,6 @@ import com.example.running.domain.user.service.UserAccountService
 import com.example.running.domain.user.service.UserService
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.*
-import java.util.Optional
 import kotlin.test.assertTrue
 
 class GarminWithdrawalTest {
@@ -21,7 +20,7 @@ class GarminWithdrawalTest {
         val tokens = mock(OAuthTokenService::class.java)
         val notifications = mock(NotificationService::class.java)
         val user = User(7)
-        `when`(users.findById(7)).thenReturn(Optional.of(user))
+        `when`(users.findByIdForUpdate(7)).thenReturn(user)
         `when`(tokens.findAllByUserId(7)).thenReturn(emptyList())
         val service = UserService(accounts, users, tokens, mock(AppleTokenRevokeService::class.java), notifications, garmin)
         service.withdraw(7)

@@ -1,10 +1,12 @@
 package com.example.running.domain.league.repository
 
 import com.example.running.domain.league.entity.LeagueParticipant
+import com.example.running.domain.league.entity.QLeagueParticipant
 import com.example.running.domain.league.entity.QLeagueParticipant.Companion.leagueParticipant
 import com.example.running.domain.league.entity.QLeagueSession.Companion.leagueSession
 import com.example.running.domain.league.enums.LeagueSessionState
 import com.example.running.domain.user.entity.QUser.Companion.user
+import com.querydsl.jpa.JPAExpressions
 import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Query
@@ -58,6 +60,7 @@ interface QLeagueParticipantRepository {
     fun findCurrentParticipantByUserId(userId: Long): LeagueParticipant?
     fun findUncheckedResultByUserId(userId: Long): LeagueParticipant?
     fun findHistoryByUserId(userId: Long, cursor: Long?, size: Int): List<LeagueParticipant>
+    fun countBySessionIds(sessionIds: Collection<Long>): Map<Long, Int>
     fun findBotsToUpdateBySlot(seasonId: Long, slot: Int, today: LocalDate): List<LeagueParticipant>
     fun findAllBySessionIdWithUser(sessionId: Long): List<LeagueParticipant>
 }
@@ -123,14 +126,30 @@ class QLeagueParticipantRepositoryImpl(
                 leagueParticipant.isBot.isFalse,
                 leagueSession.isActive.isFalse
             )
-            .orderBy(leagueSession.id.desc())
-            .limit((size + 1).toLong()) // hasMore 확인을 위해 +1
+            .orderBy(leagueSession.id.desc(), leagueParticipant.id.desc())
+            .limit(size + 1L)
 
         cursor?.let {
-            query.where(leagueParticipant.id.lt(it))
+            // Existing clients send a participant ID. Resolve the other sort key within this user's history.
+            val last = QLeagueParticipant("lastParticipant")
+            val lastSession = JPAExpressions.select(last.leagueSession.id).from(last)
+                .where(last.id.eq(it), last.user.id.eq(userId))
+            query.where(leagueSession.id.lt(lastSession)
+                .or(leagueSession.id.eq(lastSession).and(leagueParticipant.id.lt(it))))
         }
 
         return query.fetch()
+    }
+
+    override fun countBySessionIds(sessionIds: Collection<Long>): Map<Long, Int> {
+        if (sessionIds.isEmpty()) return emptyMap()
+        val sessionId = leagueParticipant.leagueSession.id
+        val count = leagueParticipant.id.count()
+        return queryFactory.select(sessionId, count).from(leagueParticipant)
+            .where(sessionId.`in`(sessionIds))
+            .groupBy(sessionId)
+            .fetch()
+            .associate { it[sessionId]!! to it[count]!!.toInt() }
     }
 
     /**

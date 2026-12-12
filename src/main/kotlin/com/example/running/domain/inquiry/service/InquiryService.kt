@@ -9,7 +9,7 @@ import com.example.running.exception.ApiException
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
-import java.time.LocalDate
+import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
@@ -18,11 +18,14 @@ class InquiryService(
     private val inquiryRepository: InquiryRepository,
 ) {
 
-    fun create(userId: Long, request: InquiryRequest): InquiryResponse {
+    fun create(userId: Long, request: InquiryRequest, receivedAt: Instant = Instant.now()): InquiryResponse {
         validate(request)
+        val day = receivedAt.atOffset(ZoneOffset.UTC).toLocalDate()
+        val prefix = "RT-${day.format(DateTimeFormatter.BASIC_ISO_DATE)}-"
 
         repeat(2) { attempt ->
-            val trackingNo = nextNo()
+            val next = inquiryRepository.maxSequence(prefix) + 1
+            val trackingNo = prefix + next.toString().padStart(4, '0')
             try {
                 inquiryRepository.saveAndFlush(request.toEntity(userId, trackingNo))
                 return InquiryResponse(trackingNo)
@@ -40,16 +43,6 @@ class InquiryService(
         if (request.type != "GENERAL" && request.type != "ERROR") {
             throw ApiException("문의 유형을 확인해주세요.", HttpStatus.BAD_REQUEST)
         }
-    }
-
-    private fun nextNo(): String {
-        val prefix = "RT-${LocalDate.now(ZoneOffset.UTC).format(DateTimeFormatter.BASIC_ISO_DATE)}-"
-        val last = inquiryRepository.findFirstByTrackingNoStartingWithOrderByTrackingNoDesc(prefix)
-            ?.trackingNo
-            ?.substringAfterLast("-")
-            ?.toIntOrNull() ?: 0
-
-        return "$prefix${(last + 1).toString().padStart(4, '0')}"
     }
 
     private fun InquiryRequest.toEntity(userId: Long, trackingNo: String): Inquiry {

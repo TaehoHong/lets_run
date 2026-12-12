@@ -1,5 +1,6 @@
 package com.example.running.domain.league.service
 
+import com.example.running.domain.common.dto.CursorResult
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.user.entity.User
@@ -112,7 +113,7 @@ class LeagueService(
         val tier = info?.let { LeagueTierType.fromId(it.currentTier.id) } ?: LeagueTierType.BRONZE
         // Resolve the session before a new league profile takes a shared FK lock on the tier.
         val session = leagueSessionService.getOrCreateActiveSeasonByTier(tier)
-        if (info == null) userLeagueInfoService.getOrCreateUserLeagueInfo(user)
+        if (info == null) userLeagueInfoService.ensureProfile(user.id)
         return session
     }
 
@@ -201,16 +202,14 @@ class LeagueService(
      * 리그 히스토리 조회 (종료된 시즌)
      */
     @Transactional(readOnly = true)
-    fun getHistory(userId: Long, cursor: Long?, size: Int): Pair<List<LeagueHistoryDto>, List<Long>> {
+    fun getHistory(userId: Long, cursor: Long?, size: Int): CursorResult<LeagueHistoryDto> {
+        if (size < 1) throw ApiException("Invalid page size", HttpStatus.BAD_REQUEST)
         val participants = leagueParticipantRepository.findHistoryByUserId(userId, cursor, size)
-
-        val histories = participants.map { participant ->
-            val totalParticipants = leagueParticipantService.countParticipants(participant.leagueSession.id)
-            LeagueHistoryDto.from(participant, totalParticipants)
+        val page = participants.take(size)
+        val counts = leagueParticipantRepository.countBySessionIds(page.map { it.leagueSession.id })
+        val histories = page.map { participant ->
+            LeagueHistoryDto.from(participant, counts.getValue(participant.leagueSession.id))
         }
-
-        val participantIds = participants.map { it.id }
-
-        return Pair(histories, participantIds)
+        return CursorResult(histories, histories.lastOrNull()?.id, participants.size > size)
     }
 }

@@ -3,13 +3,22 @@ package com.example.running.domain.running.repository
 import com.example.running.domain.running.entity.RunningRecordItem
 import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Modifying
+import org.springframework.data.jpa.repository.Query
+import org.springframework.data.repository.query.Param
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import java.time.ZoneOffset
 
 interface RunningRecordItemRepository: JpaRepository<RunningRecordItem, Long>, RunningRecordItemJdbcRepository {
     fun findAllByRunningRecord_IdOrderByOrderIndexAsc(runningRecordId: Long): List<RunningRecordItem>
-    fun deleteAllByRunningRecord_Id(runningRecordId: Long)
+
+    @Query("select i.gpsPointsJson from RunningRecordItem i where i.runningRecord.id = :id and i.gpsPointsJson is not null order by i.orderIndex")
+    fun findRouteSegments(@Param("id") runningRecordId: Long): List<String>
+
+    @Modifying
+    @Query("delete from RunningRecordItem i where i.runningRecord.id = :id")
+    fun deleteAllByRunningRecord_Id(@Param("id") runningRecordId: Long)
 }
 
 @Repository

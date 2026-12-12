@@ -351,6 +351,28 @@ class NotificationDatabaseTest {
     }
 
     @Test
+    fun `publication spans pages once and two expiry passes leave unexpired notifications alone`() {
+        jdbc.batchUpdate("INSERT INTO user (id) VALUES (?)", (10L..507L).map { arrayOf<Any>(it) })
+        val deliveries = mutableListOf<Long>()
+        val service = NotificationService(repository) { deliveries.addAll((it as NotificationsReadyForPush).notificationIds) }
+        val notice = transaction.execute { service.createNotice(8, listOf(
+            NotificationText("ko", "공지", "본문"), NotificationText("ja", "お知らせ", "本文"))) }!!
+        transaction.executeWithoutResult { service.publishNotice(8, notice) }
+        transaction.executeWithoutResult { service.publishNotice(8, notice) }
+        assertEquals(501, deliveries.size)
+        assertEquals(501, deliveries.distinct().size)
+        assertEquals((7L..507L).toList(), jdbc.queryForList(
+            "SELECT user_id FROM notification WHERE notice_id = ? ORDER BY user_id", Long::class.java, notice))
+
+        val future = Instant.now().plus(91, ChronoUnit.DAYS)
+        val keep = repository.createNotification(7, NotificationType.RUNNING_REMINDER, "future", null, null, future)
+        transaction.executeWithoutResult { service.purgeExpired(future) }
+        assertEquals(1, repository.expiredIds(future).size)
+        transaction.executeWithoutResult { service.purgeExpired(future) }
+        assertEquals(listOf(keep), jdbc.queryForList("SELECT id FROM notification", Long::class.java))
+    }
+
+    @Test
     fun `concurrent partial configuration changes preserve both device choices`() {
         val service = NotificationService(repository) { }
         repository.saveConfiguration(7, NotificationConfiguration(pushEnabled = true, timezone = "Asia/Seoul"))

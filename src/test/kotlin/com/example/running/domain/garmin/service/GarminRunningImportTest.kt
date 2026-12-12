@@ -58,7 +58,7 @@ class GarminRunningImportTest {
             pointAwarded = true
         }
         `when`(records.findByUserIdAndSourceAndExternalId(7, RunningRecordSource.HEALTH, "123")).thenReturn(existing)
-        `when`(records.findAllDistanceByShoeId(55)).thenAnswer { listOf(existing.distance) }
+        `when`(records.sumDistanceByShoeId(55)).thenAnswer { existing.distance.toLong() }
         val batch = ImportRunningBatchRequest(listOf(ImportRunningRecordRequest("123", 6000, 600,
             startTimestamp = request.startTimestamp, endTimestamp = request.endTimestamp, recordingMethod = "RECORDED")))
         service.importBatch(7, batch)
@@ -191,7 +191,7 @@ class GarminRunningImportTest {
                 startDatetime = start.plusSeconds(30)
             }
         `when`(records.findOverlapCandidates(7, start, end)).thenReturn(listOf(existing))
-        `when`(records.findAllDistanceByShoeId(55)).thenAnswer { listOf(existing.distance, 1000) }
+        `when`(records.sumDistanceByShoeId(55)).thenAnswer { existing.distance + 1000L }
         `when`(records.saveAndFlush(org.mockito.ArgumentMatchers.any(RunningRecord::class.java))).thenAnswer { it.getArgument(0) }
         var storedItems: List<RunningRecordItem> = emptyList()
         doAnswer { storedItems = it.getArgument(0); null }.`when`(items).saveInBatch(org.mockito.ArgumentMatchers.anyList())

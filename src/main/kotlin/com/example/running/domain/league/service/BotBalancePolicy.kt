@@ -50,6 +50,11 @@ internal object BotBalancePolicy {
         return (targetDistance * multiplier).toLong()
     }
 
+    fun progress(range: IntRange): Double {
+        val minimum = range.first / 100.0
+        return if (range.first == range.last) minimum else Random.nextDouble(minimum, range.last / 100.0)
+    }
+
     fun progressRangeForElapsedHours(elapsedHours: Double): IntRange {
         val dayProgress = (elapsedHours / 24.0).coerceIn(0.0, 7.0)
         val dayOfWeek = when {

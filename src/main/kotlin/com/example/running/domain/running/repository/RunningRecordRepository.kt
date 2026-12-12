@@ -41,7 +41,6 @@ interface RunningRecordRepository : JpaRepository<RunningRecord, Long>, QRunning
 }
 
 interface QRunningRecordRepository {
-    fun updateIsEndById(isEnd: Boolean, id: Long)
     fun getAllByUserIdAndStartDatetimeBetween(
         userId: Long,
         start: OffsetDateTime,
@@ -50,7 +49,7 @@ interface QRunningRecordRepository {
 
     fun findAllByCursor(userId: Long, request: RunningRecordSearchRequest): List<RunningRecord>
     fun existsByCursor(userId: Long, cursor: Long?, request: RunningRecordSearchRequest): Boolean
-    fun findAllDistanceByShoeId(shoeId: Long): List<Int>
+    fun sumDistanceByShoeId(shoeId: Long): Long
     fun findOverlapCandidates(userId: Long, start: OffsetDateTime, end: OffsetDateTime): List<RunningRecord>
     fun markPointAwardedIfEligible(userId: Long, runningRecordId: Long): Boolean
     fun sumIncludedDistanceByUserIdAndEndDatetimeBetween(
@@ -65,16 +64,6 @@ interface QRunningRecordRepository {
 class QRunningRecordRepositoryImpl(
     private val queryFactory: JPAQueryFactory
 ) : QRunningRecordRepository {
-
-    override fun updateIsEndById(isEnd: Boolean, id: Long) {
-        queryFactory.update(runningRecord)
-            .set(runningRecord.isEnd, isEnd)
-            .where(
-                runningRecord.id.eq(id),
-                runningRecord.isEnd.ne(false)
-            )
-            .execute()
-    }
 
     override fun getAllByUserIdAndStartDatetimeBetween(
         userId: Long,
@@ -131,14 +120,14 @@ class QRunningRecordRepositoryImpl(
         return booleanBuilder
     }
 
-    override fun findAllDistanceByShoeId(shoeId: Long): List<Int> {
-        return queryFactory.select(runningRecord.distance)
+    override fun sumDistanceByShoeId(shoeId: Long): Long {
+        return queryFactory.select(runningRecord.distance.sumLong())
             .from(runningRecord)
             .where(
                 runningRecord.shoe.id.eq(shoeId),
                 runningRecord.isEnd.isTrue,
                 runningRecord.isStatisticIncluded.isTrue
-            ).fetch()
+            ).fetchOne() ?: 0L
     }
 
     override fun findOverlapCandidates(userId: Long, start: OffsetDateTime, end: OffsetDateTime): List<RunningRecord> {

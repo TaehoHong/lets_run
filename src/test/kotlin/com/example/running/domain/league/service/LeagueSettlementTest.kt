@@ -14,6 +14,7 @@ import com.example.running.domain.user.entity.User
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.*
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import kotlin.test.assertEquals
 
 class LeagueSettlementTest {
@@ -24,6 +25,20 @@ class LeagueSettlementTest {
     private val settlement = LeagueSettlementService(sessions, participants, tiers, notifications)
 
     @Test
+    fun `a new week returned during delayed settlement stays open after locking`() {
+        val monday = OffsetDateTime.parse("2026-12-14T00:00:00+09:00")
+        val next = LeagueSession(2, LeagueTier(LeagueTierType.BRONZE), monday, monday.plusWeeks(1).minusSeconds(1))
+        val runner = LeagueParticipant(11, next, User(7), 1000)
+        `when`(sessions.getForSettlement(2)).thenReturn(next)
+        `when`(participants.findAllBySessionIdWithUser(2)).thenReturn(listOf(runner))
+
+        settlement.executeImmediateSettlement(2, monday.plusSeconds(1))
+
+        assertEquals(LeagueSessionState.ACTIVE, next.state)
+        assertEquals(null, runner.promotionStatus)
+    }
+
+    @Test
     fun `tied runners use achievement time then id and repeated settlement does not repeat promotions`() {
         val start = OffsetDateTime.parse("2026-10-01T00:00:00Z")
         val session = LeagueSession(1, LeagueTier(LeagueTierType.SILVER), start, start.plusDays(7))
@@ -32,8 +47,8 @@ class LeagueSettlementTest {
         `when`(sessions.getForSettlement(1)).thenReturn(session)
         `when`(participants.findAllBySessionIdWithUser(1)).thenReturn(runners)
 
-        settlement.executeImmediateSettlement(1)
-        settlement.executeImmediateSettlement(1)
+        settlement.executeImmediateSettlement(1, session.endDatetime)
+        settlement.executeImmediateSettlement(1, session.endDatetime)
 
         assertEquals(listOf(5, 4, 3, 2, 1), runners.map { it.finalRank })
         assertEquals(PromotionStatus.RELEGATED, runners.first().promotionStatus)
@@ -46,12 +61,18 @@ class LeagueSettlementTest {
     @Test
     fun `a failed settlement does not skip the next season and retries only the failure`() {
         val service = mock(LeagueSettlementService::class.java)
-        `when`(sessions.getAllLeagueSeasonId(LeagueSessionState.ACTIVE, null, 10))
-            .thenReturn(CursorResult(listOf(1L, 2L, 3L), 3L, false))
-        doThrow(IllegalStateException("temporary failure")).doNothing().`when`(service).executeImmediateSettlement(2)
-        LeagueScheduler(sessions, service).endSeason()
-        verify(service).executeImmediateSettlement(1)
-        verify(service).executeImmediateSettlement(3)
-        verify(service, times(2)).executeImmediateSettlement(2)
+        val cutoff = OffsetDateTime.parse("2026-12-13T14:59:59Z")
+        `when`(sessions.getAllLeagueSeasonId(LeagueSessionState.ACTIVE, null, 10, cutoff))
+            .thenReturn(CursorResult((1L..10L).toList(), 10L, true))
+        `when`(sessions.getAllLeagueSeasonId(LeagueSessionState.ACTIVE, 10L, 10, cutoff))
+            .thenReturn(CursorResult(listOf(11L), 11L, false))
+        doThrow(IllegalStateException("temporary failure")).doNothing().`when`(service).executeImmediateSettlement(2, cutoff)
+        mockStatic(OffsetDateTime::class.java, CALLS_REAL_METHODS).use { clock ->
+            clock.`when`<OffsetDateTime> { OffsetDateTime.now(ZoneOffset.UTC) }.thenReturn(cutoff, cutoff.plusSeconds(2))
+            LeagueScheduler(sessions, service).endSeason()
+        }
+        verify(service).executeImmediateSettlement(1, cutoff)
+        verify(service).executeImmediateSettlement(11, cutoff)
+        verify(service, times(2)).executeImmediateSettlement(2, cutoff)
     }
 }

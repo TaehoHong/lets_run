@@ -9,6 +9,7 @@ import com.example.running.domain.notification.service.NotificationService
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.OffsetDateTime
 
 private val logger = KotlinLogging.logger {}
 
@@ -51,11 +52,11 @@ class LeagueSettlementService(
      * - ACTIVE → FINALIZED 직접 전환
      */
     @Transactional(rollbackFor = [Exception::class])
-    fun executeImmediateSettlement(sessionId: Long) {
+    fun executeImmediateSettlement(sessionId: Long, cutoff: OffsetDateTime) {
         logger.info { "즉시 정산 시작: 세션 $sessionId" }
 
         val session = leagueSessionService.getForSettlement(sessionId)
-        if (session.state == LeagueSessionState.FINALIZED) return
+        if (session.state != LeagueSessionState.ACTIVE || session.endDatetime.isAfter(cutoff)) return
         val participants = leagueParticipantRepository.findAllBySessionIdWithUser(sessionId)
             .sortedWith(compareByDescending<LeagueParticipant> { it.totalDistance }
                 .thenBy { it.distanceAchievedAt?.toInstant() }

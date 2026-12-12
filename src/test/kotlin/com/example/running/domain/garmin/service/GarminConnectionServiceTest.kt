@@ -16,13 +16,19 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.*
+import org.mockito.stubbing.Answer
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.TransactionStatus
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.transaction.support.SimpleTransactionStatus
 import java.time.Instant
 import java.util.Base64
 import java.util.Optional
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.test.*
 
 class GarminConnectionServiceTest {
@@ -157,6 +163,46 @@ class GarminConnectionServiceTest {
         `when`(repository.state(hash)).thenReturn(null)
         assertTrue(service.callback(state, "code", null).contains("garminResult=failed"))
         verifyNoInteractions(api)
+    }
+
+    @Test
+    fun `delayed permission read allows the same user to disconnect and invalidates the old callback`() {
+        val locks = mapOf(7L to ReentrantLock(), 8L to ReentrantLock())
+        val pending = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        `when`(users.findById(8)).thenReturn(Optional.of(User(8)))
+        `when`(manager.getTransaction(any(TransactionDefinition::class.java))).thenAnswer { SimpleTransactionStatus() }
+        `when`(configurations.getOrCreateForUpdate(anyLong())).thenAnswer {
+            val id = it.getArgument<Long>(0)
+            locks.getValue(id).apply { if (!isHeldByCurrentThread) lock() }
+            UserConfiguration(id)
+        }
+        val release = Answer {
+            locks.values.firstOrNull { it.isHeldByCurrentThread }?.unlock()
+        }
+        doAnswer(release).`when`(manager).commit(any(TransactionStatus::class.java))
+        doAnswer(release).`when`(manager).rollback(any(TransactionStatus::class.java))
+        var current: GarminOAuthState? = claimed
+        `when`(repository.state(hash)).thenAnswer { current }
+        doAnswer { current = null }.`when`(repository).deleteStates(7)
+        `when`(api.permissions("access")).thenAnswer {
+            pending.countDown()
+            check(resume.await(10, TimeUnit.SECONDS))
+            setOf("ACTIVITY_EXPORT")
+        }
+        try {
+            val callback = executor.submit<String> { service.callback(state, "code", null) }
+            assertTrue(pending.await(5, TimeUnit.SECONDS))
+            executor.submit { service.disconnect(8) }.get(3, TimeUnit.SECONDS)
+            executor.submit { service.disconnect(7) }.get(3, TimeUnit.SECONDS)
+            resume.countDown()
+            assertTrue(callback.get(5, TimeUnit.SECONDS).contains("garminResult=failed"))
+            verify(repository, never()).saveConnection(any(GarminConnection::class.java) ?: value())
+        } finally {
+            resume.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test

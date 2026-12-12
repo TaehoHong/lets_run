@@ -212,6 +212,22 @@ class NotificationRepository(private val jdbc: JdbcTemplate) {
         { rs, _ -> rs.getLong(1) }, after
     )
 
+    fun createNoticeRecipients(users: List<Long>, noticeId: Long, now: Instant): List<Long> {
+        val key = "NOTICE:$noticeId"
+        val created = utc(now)
+        val values = users.joinToString { "(?, 'NOTICE', ?, ?, ?, DATE_ADD(?, INTERVAL 90 DAY))" }
+        jdbc.update("""
+            INSERT INTO notification (user_id, type, source_key, notice_id, created_datetime, expired_datetime)
+            VALUES $values ON DUPLICATE KEY UPDATE id = id
+        """.trimIndent(), *users.flatMap { listOf<Any>(it, key, noticeId, created, created) }.toTypedArray())
+        val ids = jdbc.queryForList("""
+            SELECT id FROM notification
+            WHERE source_key = ? AND user_id IN (${users.joinToString { "?" }}) ORDER BY user_id
+        """.trimIndent(), Long::class.java, key, *users.toTypedArray())
+        check(ids.size == users.size) { "Incomplete notice publication" }
+        return ids
+    }
+
     fun inbox(userId: Long, language: String, cursor: Long?, size: Int, now: Instant, id: Long? = null, type: NotificationType? = null): List<InboxNotification> = jdbc.query("""
         SELECT n.id, n.type, n.league_participant_id, n.read_datetime, n.created_datetime,
             $contentColumns
@@ -273,10 +289,13 @@ class NotificationRepository(private val jdbc: JdbcTemplate) {
         { rs, _ -> rs.getLong(1) }, utc(now)
     )
 
-    fun deleteExpired(id: Long) {
-        jdbc.update("DELETE FROM notification_push WHERE notification_id = ?", id)
-        jdbc.update("DELETE FROM notification_translation WHERE notification_id = ?", id)
-        jdbc.update("DELETE FROM notification WHERE id = ?", id)
+    fun deleteExpired(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        val placeholders = ids.joinToString { "?" }
+        val args = ids.toTypedArray()
+        jdbc.update("DELETE FROM notification_push WHERE notification_id IN ($placeholders)", *args)
+        jdbc.update("DELETE FROM notification_translation WHERE notification_id IN ($placeholders)", *args)
+        jdbc.update("DELETE FROM notification WHERE id IN ($placeholders)", *args)
     }
 
     companion object {

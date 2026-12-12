@@ -53,15 +53,12 @@ class LeagueSessionService(
         ?: throw RuntimeException("리그를 찾을 수 없습니다.")
 
     @Transactional(readOnly = true)
-    fun getAllLeagueSeasonId(state: LeagueSessionState, cursor: Long?, pageSize: Long): CursorResult<Long> {
-        val contents = leagueSessionRepository.findAllIdByStatus(state, cursor, pageSize)
-        val hasNext = leagueSessionRepository.hasNext(state, contents.lastOrNull())
-
-        return CursorResult(
-            contents,
-            contents.lastOrNull(),
-            hasNext
-        )
+    fun getAllLeagueSeasonId(
+        state: LeagueSessionState, cursor: Long?, pageSize: Int, endingBy: OffsetDateTime? = null
+    ): CursorResult<Long> {
+        val ids = leagueSessionRepository.findAllIdByStatus(state, cursor, pageSize + 1L, endingBy)
+        val contents = ids.take(pageSize)
+        return CursorResult(contents, contents.lastOrNull(), ids.size > pageSize)
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])

@@ -11,6 +11,7 @@ import com.example.running.domain.running.enums.RunningRecordSource
 import com.example.running.domain.running.enums.RunningRecordingMethod
 import com.example.running.domain.running.repository.RunningRecordItemRepository
 import com.example.running.domain.running.repository.RunningRecordRepository
+import com.example.running.domain.running.service.dto.RunningRecordItemGpsPointDto
 import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.service.UserConfigurationService
 import org.slf4j.LoggerFactory
@@ -134,7 +135,7 @@ class RunningImportService(
             val distanceChanged = sameExternalRecord.distance != request.distance
             sameExternalRecord.updateImported(request, startDatetime, endDatetime)
             if (request.items.isNotEmpty()) {
-                replaceItems(sameExternalRecord.id, request)
+                saveItems(sameExternalRecord.id, request, replacing = true)
             } else {
                 logger.info("Running import update preserved existing items: incomingItemsEmpty=true")
             }
@@ -178,7 +179,7 @@ class RunningImportService(
                 } else RunningRecordingMethod.valueOf(request.recordingMethod ?: "UNKNOWN"),
             )
         )
-        replaceItems(savedRecord.id, request)
+        saveItems(savedRecord.id, request, replacing = false)
         val recorded = if (source == RunningRecordSource.GARMIN) !manual else request.recordingMethod == "RECORDED"
         val result = acceptance.accept(userId, savedRecord, recorded,
             isPointEligibleForNewImport(rewardCutoffAt, endDatetime), receivedAt, deferLeagueUpdate = true)
@@ -260,38 +261,53 @@ class RunningImportService(
         )
     }
 
-    private fun replaceItems(runningRecordId: Long, request: ImportRunningRecordRequest) {
-        runningRecordItemRepository.deleteAllByRunningRecord_Id(runningRecordId)
+    private fun saveItems(runningRecordId: Long, request: ImportRunningRecordRequest, replacing: Boolean) {
         if (request.items.isEmpty()) return
-
-        runningRecordItemRepository.saveInBatch(
-            request.items.map { item ->
-                RunningRecordItem(
-                    runningRecord = RunningRecord(id = runningRecordId),
-                    distance = item.distance,
-                    durationSec = item.durationSec,
-                    cadence = item.cadence,
-                    heartRate = item.heartRate,
-                    minHeartRate = item.minHeartRate,
-                    maxHeartRate = item.maxHeartRate,
-                    orderIndex = item.orderIndex,
-                    startDatetime = validation.timestamp(item.startTimestamp),
-                    endDatetime = validation.timestamp(item.endTimestamp),
-                    gpsPointsJson = RunningRecordItemGpsCodec.encode(
-                        item.gpsPoints.map { gpsPoint ->
-                            com.example.running.domain.running.service.dto.RunningRecordItemGpsPointDto(
-                                latitude = gpsPoint.latitude,
-                                longitude = gpsPoint.longitude,
-                                timestampMs = gpsPoint.timestampMs,
-                                speed = gpsPoint.speed,
-                                altitude = gpsPoint.altitude,
-                                accuracy = gpsPoint.accuracy,
-                            )
-                        }
-                    ),
-                )
+        // Missing route permission is not a deletion. Only replace splits if every old point still fits.
+        val preserved = if (replacing && request.items.all { it.gpsPoints.isEmpty() }) {
+            runningRecordItemRepository.findRouteSegments(runningRecordId).flatMap { raw ->
+                val points = RunningRecordItemGpsCodec.decode(raw)
+                if (points.isEmpty() && !RunningRecordItemGpsCodec.matches(raw, points)) return
+                points
             }
-        )
+        } else emptyList()
+        var offset = 0
+        val segments = request.items.sortedBy { it.orderIndex }
+        val replacements = segments.mapIndexed { index, item ->
+            val points = if (preserved.isEmpty()) {
+                item.gpsPoints.map { point ->
+                    RunningRecordItemGpsPointDto(point.latitude, point.longitude, point.timestampMs,
+                        point.speed, point.altitude, point.accuracy)
+                }
+            } else {
+                val from = offset
+                val nextStart = segments.getOrNull(index + 1)?.startTimestamp
+                val until = minOf(item.endTimestamp + 1, nextStart ?: Long.MAX_VALUE) * 1000
+                while (offset < preserved.size && preserved[offset].timestampMs < until) {
+                    if (preserved[offset].timestampMs < item.startTimestamp * 1000) return
+                    offset++
+                }
+                preserved.subList(from, offset)
+            }
+            val json = RunningRecordItemGpsCodec.encode(points)
+            check(points.isEmpty() || json != null) { "Could not encode imported route" }
+            RunningRecordItem(
+                runningRecord = RunningRecord(id = runningRecordId),
+                distance = item.distance,
+                durationSec = item.durationSec,
+                cadence = item.cadence,
+                heartRate = item.heartRate,
+                minHeartRate = item.minHeartRate,
+                maxHeartRate = item.maxHeartRate,
+                orderIndex = item.orderIndex,
+                startDatetime = validation.timestamp(item.startTimestamp),
+                endDatetime = validation.timestamp(item.endTimestamp),
+                gpsPointsJson = json,
+            )
+        }
+        if (offset != preserved.size) return
+        if (replacing) runningRecordItemRepository.deleteAllByRunningRecord_Id(runningRecordId)
+        runningRecordItemRepository.saveInBatch(replacements)
     }
 
     private fun validateBatch(request: ImportRunningBatchRequest, receivedAt: Instant) {
@@ -314,7 +330,7 @@ class RunningImportService(
                 validation.metrics(item.minHeartRate in 0..255 && item.maxHeartRate in 0..255)
                 validation.validate(validation.timestamp(item.startTimestamp), validation.timestamp(item.endTimestamp),
                     item.distance, item.durationSec, item.cadence, item.heartRate, 0, receivedAt,
-                    item.gpsPoints.map { com.example.running.domain.running.service.dto.RunningRecordItemGpsPointDto(
+                    item.gpsPoints.map { RunningRecordItemGpsPointDto(
                         it.latitude, it.longitude, it.timestampMs, it.speed, it.altitude, it.accuracy) })
             }
         }

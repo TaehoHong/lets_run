@@ -7,7 +7,6 @@ import com.example.running.domain.league.service.LeagueRankSnapshot
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.league.entity.LeagueTier
-import com.example.running.domain.league.entity.UserLeagueInfo
 import com.example.running.domain.league.enums.LeagueTierType
 import com.example.running.domain.league.repository.LeagueParticipantRepository
 import com.example.running.domain.league.service.LeagueParticipantService
@@ -17,6 +16,7 @@ import com.example.running.domain.league.service.UserLeagueInfoService
 import com.example.running.domain.running.repository.RunningRecordRepository
 import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.repository.UserRepository
+import com.example.running.exception.ControllerAdvice
 import com.example.running.security.vo.AuthenticationVo
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.AfterEach
@@ -51,7 +51,8 @@ class LeagueParticipantControllerDistanceTest {
     private val leagueService = LeagueService(
         sessionService, participantService, userInfoService, participantRepository, userRepository, recordRepository
     )
-    private val mvc = MockMvcBuilders.standaloneSetup(LeagueParticipantController(participantService, leagueService)).build()
+    private val mvc = MockMvcBuilders.standaloneSetup(LeagueParticipantController(participantService, leagueService))
+        .setControllerAdvice(ControllerAdvice()).build()
 
     @BeforeEach
     fun setUp() {
@@ -63,7 +64,6 @@ class LeagueParticipantControllerDistanceTest {
             LeagueRankSnapshot(1, LeagueTierType.BRONZE, listOf(LeagueRankEntry(11, 7, participant.totalDistance, false)))
         }
         `when`(userRepository.findById(7)).thenReturn(Optional.of(user))
-        `when`(userInfoService.getOrCreateUserLeagueInfo(user)).thenReturn(UserLeagueInfo.createNewUser(user))
         `when`(sessionService.getOrCreateActiveSeasonByTier(LeagueTierType.BRONZE)).thenReturn(session)
         `when`(recordRepository.sumIncludedDistanceByUserIdAndEndDatetimeBetween(7, session.startDatetime, session.endDatetime))
             .thenReturn(3000L)

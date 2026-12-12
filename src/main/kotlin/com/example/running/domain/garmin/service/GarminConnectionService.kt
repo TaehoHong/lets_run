@@ -77,13 +77,13 @@ class GarminConnectionService(
         if (error != null || code.isNullOrBlank()) return appReturn(state, "cancelled")
         if (code.length > 4096) return appReturn(state, "failed")
         return try {
+            transaction.executeWithoutResult { lockCallback(claimed) }
+            val tokens = api.exchangeCode(code, cipher.decrypt(claimed.verifier, "state:$hash"))
+            val garminId = api.userId(tokens.accessToken)
+            val permission = "ACTIVITY_EXPORT" in api.permissions(tokens.accessToken)
             transaction.executeWithoutResult {
-                lock(claimed.userId)
-                // Disconnect/withdrawal/new authorization invalidates even a callback already in flight.
-                if (repository.state(hash) == null || !claimed.expiresAt.isAfter(Instant.now())) throw GarminRequestException(400)
-                val tokens = api.exchangeCode(code, cipher.decrypt(claimed.verifier, "state:$hash"))
-                val garminId = api.userId(tokens.accessToken)
-                val permission = "ACTIVITY_EXPORT" in api.permissions(tokens.accessToken)
+                // Disconnect, withdrawal or a new authorization can supersede the in-flight request.
+                lockCallback(claimed)
                 val previous = repository.connection(claimed.userId)
                 val owner = repository.connectionByGarminId(garminId)
                 if (owner != null && owner.userId != claimed.userId) throw GarminRequestException(409)
@@ -209,6 +209,13 @@ class GarminConnectionService(
     private fun lock(userId: Long) {
         configurations.getOrCreateForUpdate(userId)
         requireActive(userId)
+    }
+
+    private fun lockCallback(claimed: GarminOAuthState) {
+        lock(claimed.userId)
+        if (repository.state(claimed.hash) == null || !claimed.expiresAt.isAfter(Instant.now())) {
+            throw GarminRequestException(400)
+        }
     }
 
     private fun requireActive(userId: Long) {
