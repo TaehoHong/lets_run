@@ -76,6 +76,8 @@ class NotificationDatabaseTest {
         jdbc.update("INSERT INTO user (id, authority_type) VALUES (7, 'U'), (8, 'A'), (9, 'U')")
         jdbc.update("INSERT INTO user_configuration (user_id, language) VALUES (7, 'ja'), (9, 'system')")
         Flyway.configure().dataSource(source).baselineOnMigrate(true).baselineVersion("1.5.0")
+            // Partial notification fixture has no item catalog. Last notification migration adds ticket time.
+            .target("1.11.0")
             .locations("filesystem:src/main/resources/db/migration").load().migrate()
         repository = NotificationRepository(jdbc)
         queue = NotificationPushRepository(jdbc)
@@ -307,10 +309,17 @@ class NotificationDatabaseTest {
     fun `binding version prevents stale logout and stale provider errors from disabling another account`() {
         val installation = UUID.randomUUID().toString()
         val first = repository.bindDevice(7, installation, "ExpoPushToken[test]", "IOS", repository.languageId("ja")!!)
+        val now = Instant.now()
+        val id = repository.createNotification(7, NotificationType.RUNNING_REMINDER, "test", null, null, now)
+        insertQueueFixture(id, first, now)
+        val candidate = queue.candidates(now).single()
+        queue.claim(listOf(candidate), "previous-owner", now)
         val second = repository.bindDevice(9, installation, "ExpoPushToken[test]", "IOS", repository.languageId("ko")!!)
         assertTrue(second.version > first.version)
         repository.unbindDevice(7, installation, first.version)
-        repository.disableDevice(first.id, first.version)
+        queue.finish(listOf(PushOutcome(candidate.id, "previous-owner", "FAILED", now, "DeviceNotRegistered")))
+        assertEquals("ExpoPushToken[test]", jdbc.queryForObject(
+            "SELECT push_token FROM user_device WHERE id = ?", String::class.java, second.id))
         assertEquals(listOf(second), devices(9))
     }
 

@@ -525,15 +525,64 @@ class GarminDatabaseTest {
         assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM activity_webhook_inbox WHERE status = 'DONE' AND payload_encrypted IS NULL", Int::class.java))
     }
 
-    private fun worker(imports: RunningImportService): Pair<GarminInboxWorker, GarminTokenCipher> {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `permission check releases locks and applies rejection only to the original connection`(reconnect: Boolean) {
+        val api = mock(GarminApiClient::class.java)
+        val configurations = mock(UserConfigurationService::class.java)
+        `when`(configurations.getOrCreateForUpdate(7)).thenAnswer {
+            jdbc.queryForObject("SELECT id FROM user WHERE id = 7 FOR UPDATE", Long::class.java)
+            UserConfiguration(7)
+        }
+        val (worker, cipher) = worker(mock(RunningImportService::class.java), api, configurations)
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        `when`(api.permissions("original")).thenAnswer {
+            check(!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+            entered.countDown()
+            check(resume.await(10, TimeUnit.SECONDS))
+            emptySet<String>()
+        }
+        fun connection(at: Instant) = GarminConnection(7, "worker", GarminConnectionStatus.CONNECTED,
+            cipher.encrypt("original", "connection:7:access"), "encrypted-refresh", now.plusSeconds(86400),
+            now.plusSeconds(7776000), true, at, null, null, 0)
+        repository.saveConnection(connection(now))
+        val hash = "6".repeat(64)
+        val body = """{"userPermissionsChange":[{"userId":"worker"}]}"""
+        repository.enqueue(hash, cipher.encrypt(body, "inbox:$hash"), now.plusSeconds(120))
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val result = executor.submit<Boolean> { worker.processOne() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            executor.submit {
+                transaction.executeWithoutResult {
+                    configurations.getOrCreateForUpdate(7)
+                    jdbc.update("INSERT INTO running_record (id) VALUES (123)")
+                    if (reconnect) repository.saveConnection(connection(now.plusSeconds(60)))
+                }
+            }.get(5, TimeUnit.SECONDS)
+            assertFalse(worker.processOne())
+            resume.countDown()
+            assertTrue(result.get(5, TimeUnit.SECONDS))
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM running_record", Int::class.java))
+            assertEquals("DONE", jdbc.queryForObject("SELECT status FROM activity_webhook_inbox", String::class.java))
+            assertEquals(if (reconnect) GarminConnectionStatus.CONNECTED else GarminConnectionStatus.RECONNECT_REQUIRED,
+                repository.connection(7)?.status)
+        } finally {
+            resume.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    private fun worker(imports: RunningImportService, api: GarminApiClient = mock(GarminApiClient::class.java),
+                       configurations: UserConfigurationService = mock(UserConfigurationService::class.java)): Pair<GarminInboxWorker, GarminTokenCipher> {
         val properties = GarminProperties(encryptionKey =
             Base64.getEncoder().encodeToString(ByteArray(32) { 7 }))
         val cipher = GarminTokenCipher(properties)
         val users = mock(UserRepository::class.java)
         `when`(users.findById(7)).thenReturn(Optional.of(User(7)))
-        val configurations = mock(UserConfigurationService::class.java)
         return GarminInboxWorker(repository, cipher, jacksonObjectMapper(),
-            GarminActivityMapper(), imports, users, configurations, mock(GarminApiClient::class.java), transaction) to cipher
+            GarminActivityMapper(), imports, users, configurations, api, transaction) to cipher
     }
 
     @Test

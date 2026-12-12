@@ -86,6 +86,7 @@ class SecurityConfig(
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/running/*/items").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/running/*/items").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/running/*/ownership").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/running/*").authenticated()
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/users/points/histories").authenticated()

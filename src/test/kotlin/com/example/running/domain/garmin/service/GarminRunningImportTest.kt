@@ -49,6 +49,27 @@ class GarminRunningImportTest {
     fun setup() { `when`(configuration.getOrCreateForUpdate(7)).thenReturn(userConfig) }
 
     @Test
+    fun `replayed Health correction updates shoe distance without changing frozen rewards`() {
+        userConfig.healthImportEnabled = true
+        val existing = RunningRecord(id = 10, user = User(7), shoe = Shoe(55), source = RunningRecordSource.HEALTH,
+            externalId = "123", distance = 5000, startDatetime = connected.plusHours(1),
+            endDatetime = connected.plusHours(1).plusSeconds(600)).apply {
+            finishAcceptance(RunningAcceptanceStatus.ACCEPTED, true)
+            pointAwarded = true
+        }
+        `when`(records.findByUserIdAndSourceAndExternalId(7, RunningRecordSource.HEALTH, "123")).thenReturn(existing)
+        `when`(records.findAllDistanceByShoeId(55)).thenAnswer { listOf(existing.distance) }
+        val batch = ImportRunningBatchRequest(listOf(ImportRunningRecordRequest("123", 6000, 600,
+            startTimestamp = request.startTimestamp, endTimestamp = request.endTimestamp, recordingMethod = "RECORDED")))
+        service.importBatch(7, batch)
+        service.importBatch(7, batch)
+        verify(shoes).updateTotalDistance(55, 6000)
+        assertEquals(5000, existing.leagueDistanceOverride)
+        assertTrue(existing.pointAwarded)
+        verifyNoInteractions(points, league)
+    }
+
+    @Test
     fun `Garmin uses the shared reward path when Health import is disabled without changing the Health cursor`() {
         val capture = ArgumentCaptor.forClass(RunningRecord::class.java)
         `when`(records.saveAndFlush(capture.capture())).thenAnswer { it.getArgument(0) }

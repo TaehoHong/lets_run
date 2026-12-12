@@ -3,7 +3,9 @@ package com.example.running.domain.avatar.service
 import com.example.running.domain.avatar.entity.Item
 import com.example.running.domain.avatar.entity.UserItem
 import com.example.running.domain.avatar.repository.UserItemRepository
+import com.example.running.exception.ApiException
 import com.example.running.utils.ifNotEmpty
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -18,7 +20,7 @@ class UserItemService(
     @Transactional(readOnly = true)
     fun verifyUserNotHaveItems(userId: Long, itemIds: List<Long>) {
         userItemRepository.findAllItemIdByUserIdAndItemIds(userId, itemIds)
-            .ifNotEmpty { throw RuntimeException("이미 보유한 아이템입니다.") }
+            .ifNotEmpty { throw ApiException("이미 보유한 아이템입니다.", HttpStatus.BAD_REQUEST) }
     }
 
     @Transactional(rollbackFor = [Exception::class])
@@ -32,8 +34,8 @@ class UserItemService(
     }
 
     @Transactional(readOnly = true)
-    fun getAllByItemIds(itemIds: List<Long>): List<UserItem> {
-        return userItemRepository.findAllByItemIdIn(itemIds)
+    fun getAllByItemIds(userId: Long, itemIds: List<Long>): List<UserItem> {
+        return userItemRepository.findOwnedItems(userId, itemIds)
     }
 
     @Transactional(rollbackFor = [Exception::class])

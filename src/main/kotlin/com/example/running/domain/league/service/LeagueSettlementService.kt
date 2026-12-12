@@ -9,8 +9,6 @@ import com.example.running.domain.notification.service.NotificationService
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import kotlin.math.ceil
-import kotlin.math.floor
 
 private val logger = KotlinLogging.logger {}
 
@@ -24,19 +22,14 @@ class LeagueSettlementService(
     private val userLeagueInfoService: UserLeagueInfoService,
     private val notificationService: NotificationService,
 ) {
-    companion object {
-        const val PROMOTION_RATE = 0.3   // 상위 30% 승격
-        const val RELEGATION_RATE = 0.2  // 하위 20% 강등
-    }
-
     /**
      * 그룹별 정산 처리
      */
     private fun processGroupSettlement(tierType: LeagueTierType, participants: List<LeagueParticipant>) {
 
         val totalCount = participants.size
-        val promotionCut = calculatePromotionCut(totalCount)
-        val relegationCut = calculateRelegationCut(totalCount)
+        val promotionCut = LeagueRankPolicy.lastPromotionRank(totalCount)
+        val relegationCut = LeagueRankPolicy.firstRelegationRank(totalCount, tierType)
 
         participants.forEachIndexed { index, participant ->
             val rank = index + 1
@@ -63,7 +56,10 @@ class LeagueSettlementService(
 
         val session = leagueSessionService.getForSettlement(sessionId)
         if (session.state == LeagueSessionState.FINALIZED) return
-        val participants = leagueParticipantRepository.findAllBySessionIdWithUser(sessionId).sortedByDescending { it.totalDistance }
+        val participants = leagueParticipantRepository.findAllBySessionIdWithUser(sessionId)
+            .sortedWith(compareByDescending<LeagueParticipant> { it.totalDistance }
+                .thenBy { it.distanceAchievedAt?.toInstant() }
+                .thenBy { it.id })
 
         // 1. 정산 처리 (순위, 승격/강등 결정)
         processGroupSettlement(LeagueTierType.fromId(session.tier.id), participants)
@@ -88,22 +84,6 @@ class LeagueSettlementService(
         logger.info { "즉시 정산 완료: 세션 $sessionId, ${participants.size}명 처리" }
     }
 
-    // ==================== 헬퍼 메서드 ====================
-
-    /**
-     * 승격 컷라인 계산 (상위 30%)
-     */
-    private fun calculatePromotionCut(totalCount: Int): Int {
-        return ceil(totalCount * PROMOTION_RATE).toInt()
-    }
-
-    /**
-     * 강등 컷라인 계산 (하위 20%의 시작 순위)
-     */
-    private fun calculateRelegationCut(totalCount: Int): Int {
-        return totalCount - floor(totalCount * RELEGATION_RATE).toInt()
-    }
-
     /**
      * 승격/강등 상태 결정
      */
@@ -121,7 +101,7 @@ class LeagueSettlementService(
                     PromotionStatus.PROMOTED
                 }
             }
-            rank > relegationCut && !LeagueTierType.isLowestTier(tierType) -> {
+            rank >= relegationCut -> {
                 PromotionStatus.RELEGATED
             }
             else -> PromotionStatus.MAINTAINED

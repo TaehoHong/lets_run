@@ -4,9 +4,14 @@ import com.example.running.domain.avatar.entity.Item
 import com.example.running.domain.avatar.entity.QItem.Companion.item
 import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Query
+import org.springframework.data.repository.query.Param
 import org.springframework.stereotype.Repository
 
 interface ItemRepository: JpaRepository<Item, Long>, QItemRepository {
+    @Query(value = "SELECT * FROM item WHERE id IN (:ids) AND is_active = 1 LOCK IN SHARE MODE", nativeQuery = true)
+    fun findActiveForPurchase(@Param("ids") ids: Set<Long>): List<Item>
+
     fun findAllByNameIn(names: List<String>): List<Item>
 }
 

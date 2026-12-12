@@ -1,10 +1,10 @@
 package com.example.running.domain.avatar.service
 
 import com.example.running.domain.avatar.entity.AvatarUserItem
-import com.example.running.domain.avatar.entity.Item
 import com.example.running.domain.avatar.repository.AvatarUserItemQueryRepository
 import com.example.running.domain.avatar.repository.AvatarUserItemRepository
-import com.example.running.utils.alsoIfTrue
+import com.example.running.exception.ApiException
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -32,30 +32,17 @@ class AvatarUserItemService(
     }
 
     @Transactional(rollbackFor = [Exception::class])
-    fun saveAll(avatarId: Long, itemIds: List<Long>) {
-
-        userItemService.getAllByItemIds(itemIds)
-            .also {
-                verifyUserHaveItem(itemIds, it.map { it.item.id })
-                verifyItemTypeNotDuplicated(it.map { it.item })
-            }
-            .map { AvatarUserItem(avatarId, it) }
-            .let { avatarUserItemRepository.saveAll(it) }
-    }
-
-    private fun verifyUserHaveItem(inputItemIds: List<Long>, havingItemIds: List<Long>) {
-        inputItemIds.map { havingItemIds.contains(it) }
-            .contains(false)
-            .alsoIfTrue { throw IllegalArgumentException("보유하지 않은 아이템이 존재합니다.") }
-    }
-
-    private fun verifyItemTypeNotDuplicated(items: List<Item>) {
-        items.map { it.itemType.id }
-            .groupingBy { it }
-            .eachCount()
-            .filter { it.value > 1 }
-            .isNotEmpty()
-            .alsoIfTrue { throw IllegalArgumentException("중복된 타입이 존재합니다.")}
+    fun saveAll(userId: Long, avatarId: Long, itemIds: List<Long>) {
+        if (itemIds.isEmpty()) return
+        val owned = userItemService.getAllByItemIds(userId, itemIds)
+        if (owned.map { it.item.id }.toSet() != itemIds.toSet()) {
+            throw ApiException("보유하지 않은 아이템이 존재합니다.", HttpStatus.BAD_REQUEST)
+        }
+        val slots = owned.map { it.item.itemType.id }.toSet()
+        if (slots.size != itemIds.size || slots.size != owned.size) {
+            throw ApiException("중복된 타입이 존재합니다.", HttpStatus.BAD_REQUEST)
+        }
+        avatarUserItemRepository.saveAll(owned.map { AvatarUserItem(avatarId, it) })
     }
 
     @Transactional(rollbackFor = [Exception::class])

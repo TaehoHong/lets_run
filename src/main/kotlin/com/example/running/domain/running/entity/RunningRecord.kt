@@ -120,7 +120,7 @@ class RunningRecord(
         startDatetime = startDateTime,
     )
 
-    fun update(shoeId: Long?,
+    fun update(selectedShoe: Shoe?,
                distance: Int?,
                durationSec: Long?,
                cadence: Short?,
@@ -129,7 +129,7 @@ class RunningRecord(
                startDatetime: OffsetDateTime?,
                endDatetime: OffsetDateTime?
     ){
-        shoeId?.also { this.shoe = Shoe(id = it)  }
+        selectedShoe?.let { this.shoe = it }
         distance?.also{ this.distance = it }
         durationSec?.also{ this.durationSec = it }
         cadence?.also{ this.cadence = it }

@@ -11,6 +11,7 @@ import com.example.running.domain.user.service.UserAgreementService
 import com.example.running.domain.user.service.UserService
 import com.example.running.exception.ApiError
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.util.*
 
@@ -24,13 +25,15 @@ class UserSignUpService(
     private val userAgreementService: UserAgreementService,
 ) {
 
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun signup(accountType: AccountTypeName, oAuthAccountInfo: OAuthAccountInfoDto): UserAccount {
         // 동일 이메일이 다른 provider로 등록될 수 있으므로 email + accountType + isDeleted=false로 조회
         val existingAccount = userAccountService.getByEmailAndAccountType(oAuthAccountInfo.email, accountType)
 
-        // 활성 계정이 있으면 반환, 없으면 새로 생성
-        return existingAccount ?: createUserAndGetUserAccount(accountType, oAuthAccountInfo)
+        if (existingAccount != null) return existingAccount
+        userAccountService.lockForSignup(accountType)
+        return userAccountService.getByEmailAndAccountType(oAuthAccountInfo.email, accountType)
+            ?: createUserAndGetUserAccount(accountType, oAuthAccountInfo)
     }
 
     private fun createUserAndGetUserAccount(accountType: AccountTypeName, oAuthAccountInfo: OAuthAccountInfoDto): UserAccount {

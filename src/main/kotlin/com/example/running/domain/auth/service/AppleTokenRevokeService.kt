@@ -4,7 +4,6 @@ import com.example.running.utils.WebClientUtils
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.util.LinkedMultiValueMap
-import org.springframework.web.reactive.function.client.WebClientResponseException
 
 @Service
 class AppleTokenRevokeService(
@@ -32,21 +31,11 @@ class AppleTokenRevokeService(
         }
 
         return runCatching {
-            WebClientUtils.postRequest(
-                url = APPLE_REVOKE_URL,
-                queryParams = params
-            )
+            WebClientUtils.postForm(APPLE_REVOKE_URL, params)
         }.onSuccess {
             log.info { "Successfully revoked Apple token" }
         }.onFailure { exception ->
-            when (exception) {
-                is WebClientResponseException -> {
-                    log.error { "Failed to revoke Apple token: ${exception.responseBodyAsString}" }
-                }
-                else -> {
-                    log.error { "Failed to revoke Apple token: ${exception.message}" }
-                }
-            }
+            log.error { "Failed to revoke Apple token (${exception.javaClass.simpleName})" }
         }.isSuccess
     }
 }

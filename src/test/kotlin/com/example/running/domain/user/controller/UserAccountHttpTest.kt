@@ -8,7 +8,6 @@ import com.example.running.domain.user.entity.UserAccount
 import com.example.running.domain.user.repository.UserAccountRepository
 import com.example.running.domain.user.repository.UserRepository
 import com.example.running.domain.user.service.UserAccountService
-import com.example.running.domain.user.service.UserService
 import com.example.running.exception.ControllerAdvice
 import com.example.running.security.vo.AuthenticationVo
 import org.junit.jupiter.api.AfterEach
@@ -37,7 +36,7 @@ class UserAccountHttpTest {
         `when`(users.findByIdForUpdate(7)).thenReturn(user)
         `when`(accounts.findAllByUserIdForUpdate(7)).thenReturn(listOf(account))
         val service = UserAccountService(mock(PasswordEncoder::class.java), accounts, tokens, users)
-        val controller = UserAccountController(mock(UserService::class.java), service, mock(OAuthService::class.java), tokens)
+        val controller = UserAccountController(service, mock(OAuthService::class.java))
         val mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(ControllerAdvice()).build()
         SecurityContextHolder.getContext().authentication =
             UsernamePasswordAuthenticationToken("test-user", null).apply { details = AuthenticationVo(7) }

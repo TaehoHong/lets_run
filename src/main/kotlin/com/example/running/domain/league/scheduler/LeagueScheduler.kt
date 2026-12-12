@@ -23,28 +23,25 @@ class LeagueScheduler(
     fun endSeason() {
         logger.info { "시즌 종료 스케줄러 실행" }
 
-        processPerSession { sessionId ->
-            leagueSettlementService.executeImmediateSettlement(sessionId)
-            logger.info { "시즌 $sessionId 정산 및 확정 완료" }
-        }
+        var cursor: Long? = null
+        val failed = mutableListOf<Long>()
+        do {
+            val page = leagueSessionService.getAllLeagueSeasonId(LeagueSessionState.ACTIVE, cursor, 10)
+            cursor = page.cursor
+            page.content.forEach { id ->
+                if (!settle(id)) failed.add(id)
+            }
+        } while (page.hasNext)
+
+        // A failed transaction has rolled back. Give only those sessions one more attempt.
+        failed.forEach { settle(it) }
     }
 
-    private fun processPerSession(function: (Long) -> Unit) {
-        var cursor: Long? = null
-        var hasNext = true
-
-        try {
-            while (hasNext) {
-                val sessionIdPage = leagueSessionService.getAllLeagueSeasonId(LeagueSessionState.ACTIVE, cursor, 10)
-                hasNext = sessionIdPage.hasNext
-                cursor = sessionIdPage.cursor
-
-                sessionIdPage.content.forEach { sessionId ->
-                    function(sessionId)
-                }
-            }
-        } catch (e: Exception) {
-            logger.error(e) { "스케줄링 실패" }
-        }
+    private fun settle(sessionId: Long): Boolean = try {
+        leagueSettlementService.executeImmediateSettlement(sessionId)
+        true
+    } catch (error: Exception) {
+        logger.error(error) { "리그 정산 실패: 세션 $sessionId" }
+        false
     }
 }

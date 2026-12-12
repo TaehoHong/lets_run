@@ -42,7 +42,7 @@ interface RunningRecordRepository : JpaRepository<RunningRecord, Long>, QRunning
 
 interface QRunningRecordRepository {
     fun updateIsEndById(isEnd: Boolean, id: Long)
-    fun getAllByUserIdAndEndDatetimeBetween(
+    fun getAllByUserIdAndStartDatetimeBetween(
         userId: Long,
         start: OffsetDateTime,
         end: OffsetDateTime
@@ -76,7 +76,7 @@ class QRunningRecordRepositoryImpl(
             .execute()
     }
 
-    override fun getAllByUserIdAndEndDatetimeBetween(
+    override fun getAllByUserIdAndStartDatetimeBetween(
         userId: Long,
         start: OffsetDateTime,
         end: OffsetDateTime
@@ -86,7 +86,6 @@ class QRunningRecordRepositoryImpl(
                 runningRecord.user.id.eq(userId),
                 runningRecord.isStatisticIncluded.isTrue,
                 runningRecord.isEnd.isTrue,
-//                runningRecord.startDatetime.between(start, end)
                 runningRecord.startDatetime.between(start, end)
             ).fetch()
     }

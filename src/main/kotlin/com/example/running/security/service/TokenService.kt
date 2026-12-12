@@ -85,11 +85,7 @@ class TokenService(
             }.build()
 
     fun decodeTokenPayload(token: String): String? {
-        return token.split(".")[1]
-            .let {
-                log.info{"payload: $it"}
-                Base64UrlCodec().decodeToString(it)
-            }
+        return Base64UrlCodec().decodeToString(token.split(".")[1])
     }
 
     private fun getSecretKey() = Keys.hmacShaKeyFor(

@@ -45,8 +45,14 @@ class ItemService(
     }
 
     @Transactional(readOnly = true)
-    fun getAllByIds(ids: List<Long>): List<Item> {
-        return itemRepository.findAllById(ids)
+    fun getPurchasableItems(ids: List<Long>): List<Item> {
+        val requested = ids.toSet()
+        if (requested.isEmpty()) throw ApiException("구매할 아이템이 없습니다.", HttpStatus.BAD_REQUEST)
+        val items = itemRepository.findActiveForPurchase(requested)
+        if (items.map { it.id }.toSet() != requested) {
+            throw ApiException("구매할 수 없는 아이템입니다.", HttpStatus.BAD_REQUEST)
+        }
+        return items
     }
 
     @Transactional(readOnly = true)

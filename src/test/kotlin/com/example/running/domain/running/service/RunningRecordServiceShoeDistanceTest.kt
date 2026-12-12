@@ -38,6 +38,30 @@ class RunningRecordServiceShoeDistanceTest {
     }
 
     @Test
+    fun `a full update validates the shoe owner and refreshes both totals`() {
+        val shoe = Shoe(12L, User(7), "brand", "model", null)
+        `when`(shoeRepository.findById(12)).thenReturn(java.util.Optional.of(shoe))
+        `when`(runningRecordRepository.findAllDistanceByShoeId(11)).thenReturn(listOf(1200))
+        `when`(runningRecordRepository.findAllDistanceByShoeId(12)).thenReturn(listOf(1000, 800))
+        service.updateRecord(RunningRecordUpdateDto(7, 101, shoeId = 12))
+        assertEquals(mapOf(11L to 1200, 12L to 1800), persistedDistances)
+        assertEquals(7L, record.shoe?.user?.id)
+    }
+
+    @Test
+    fun `a full update leaves the previous shoe untouched on a foreign or disabled selection`() {
+        for (shoe in listOf(Shoe(12L, User(8), "brand", "model", null),
+            Shoe(12L, User(7), "brand", "model", null, isEnabled = false))) {
+            `when`(shoeRepository.findById(12)).thenReturn(java.util.Optional.of(shoe))
+            kotlin.test.assertFailsWith<com.example.running.exception.ApiException> {
+                service.updateRecord(RunningRecordUpdateDto(7, 101, shoeId = 12))
+            }
+            assertEquals(11L, record.shoe?.id)
+            assertEquals(mapOf(11L to 2000, 12L to 1000), persistedDistances)
+        }
+    }
+
+    @Test
     fun `local Garmin edits retain awarded points and freeze the original league contribution`() {
         record.source = com.example.running.domain.running.enums.RunningRecordSource.GARMIN
         record.distance = 1500
@@ -100,6 +124,8 @@ class RunningRecordServiceShoeDistanceTest {
 
     @Test
     fun `an explicitly supplied shoe id still refreshes the selected shoe distance`() {
+        `when`(shoeRepository.findById(12)).thenReturn(java.util.Optional.of(Shoe(12L, User(7), "brand", "model", null)))
+        `when`(runningRecordRepository.findAllDistanceByShoeId(11)).thenReturn(listOf(2000))
         `when`(runningRecordRepository.findAllDistanceByShoeId(12)).thenReturn(listOf(1000, 5000))
 
         val updated = service.updateRecord(

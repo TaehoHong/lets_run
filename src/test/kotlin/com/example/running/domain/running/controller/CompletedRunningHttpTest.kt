@@ -2,6 +2,13 @@ package com.example.running.domain.running.controller
 
 import com.example.running.domain.common.enums.AuthorityType
 import com.example.running.domain.running.service.CompletedRunningService
+import com.example.running.domain.running.service.RunningStartService
+import com.example.running.domain.running.service.RunningEndService
+import com.example.running.domain.running.service.RunningRecordService
+import com.example.running.domain.running.service.RunningValidationService
+import com.example.running.exception.ApiError
+import com.example.running.exception.ApiException
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import com.example.running.domain.running.controller.dto.CompletedRunningResponse
 import com.example.running.exception.ControllerAdvice
 import com.example.running.security.SecurityConfig
@@ -30,6 +37,10 @@ class CompletedRunningHttpTest {
     class TestConfiguration {
         @Bean fun mapper(): ObjectMapper = jacksonObjectMapper()
         @Bean fun service(): CompletedRunningService = mock(CompletedRunningService::class.java)
+        @Bean fun records(): RunningRecordService = mock(RunningRecordService::class.java)
+        @Bean fun starter(): RunningStartService = mock(RunningStartService::class.java)
+        @Bean fun ender(): RunningEndService = mock(RunningEndService::class.java)
+        @Bean fun validator() = RunningValidationService()
         @Bean fun tokens(): TokenService = mock(TokenService::class.java)
     }
     private lateinit var context: AnnotationConfigWebApplicationContext
@@ -44,7 +55,7 @@ class CompletedRunningHttpTest {
                 "token.expiration.access=3600", "token.expiration.refresh=7200")
             register(TestConfiguration::class.java, SecurityConfig::class.java, AuthenticationFilter::class.java,
                 JwtAuthenticationEntryPoint::class.java, CustomAccessDeniedHandler::class.java,
-                CompletedRunningController::class.java, ControllerAdvice::class.java)
+                CompletedRunningController::class.java, RunningRecordController::class.java, ControllerAdvice::class.java)
             refresh()
         }
         service = context.getBean(CompletedRunningService::class.java)
@@ -62,6 +73,17 @@ class CompletedRunningHttpTest {
             .andExpect(status().isUnauthorized)
         verifyNoInteractions(service)
     }
+    @Test fun `only an authenticated owner can reclaim a legacy upload`() {
+        val records = context.getBean(RunningRecordService::class.java)
+        val path = "/api/v1/running/42/ownership"
+        mvc.perform(get(path)).andExpect(status().isUnauthorized)
+        verifyNoInteractions(records)
+        mvc.perform(get(path).header("Authorization", "Bearer user")).andExpect(status().isNoContent)
+        verify(records).verifyOwnership(7, 42)
+        doThrow(ApiException(ApiError.NOT_AUTHORIZED)).`when`(records).verifyOwnership(7, 42)
+        mvc.perform(get(path).header("Authorization", "Bearer user")).andExpect(status().isForbidden)
+    }
+
     @Test fun `valid JSON uses authenticated account and returns durable receipt`() {
         val request = jacksonObjectMapper().readValue(body, com.example.running.domain.running.controller.dto.CompletedRunningRequest::class.java)
         `when`(service.complete(7, request, receivedAt)).thenReturn(CompletedRunningResponse(request.sessionId, 42, "CREATED"))

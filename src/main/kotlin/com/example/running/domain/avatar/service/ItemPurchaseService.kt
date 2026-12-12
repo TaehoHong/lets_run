@@ -4,6 +4,7 @@ import com.example.running.domain.point.enums.PointTypeName
 import com.example.running.domain.point.service.UserPointService
 import com.example.running.domain.point.service.dto.PointUsageDto
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
 @Service
@@ -13,24 +14,21 @@ class ItemPurchaseService (
     private val userPointService: UserPointService
 ) {
 
-    //결제 상태와 남은 포인트 반환값 추가 필요
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun purchase(userId: Long, itemIds: List<Long>) {
-        itemService.getAllByIds(itemIds)
-            .also {
-                val totalPoint = it.sumOf { it.point }
-                userPointService.verifyPoint(userId, totalPoint)
-            }.let {
-                userItemService.saveAll(userId, it)
-            }.forEach {
-                userPointService.updatePoint(
-                    PointUsageDto(
-                        userId = userId,
-                        point = -it.item.point,
-                        pointTypeId = PointTypeName.PURCHASE_ITEM.id,
-                        itemId = it.item.id
-                    )
+        val items = itemService.getPurchasableItems(itemIds)
+        // Keep the balance lock through the ownership check, grant and ledger writes.
+        userPointService.verifyPoint(userId, items.sumOf { it.point.toLong() })
+        userItemService.verifyUserNotHaveItems(userId, itemIds)
+        userItemService.saveAll(userId, items).forEach {
+            userPointService.updatePoint(
+                PointUsageDto(
+                    userId = userId,
+                    point = -it.item.point,
+                    pointTypeId = PointTypeName.PURCHASE_ITEM.id,
+                    itemId = it.item.id
                 )
-            }
+            )
+        }
     }
 }

@@ -243,6 +243,23 @@ class RunningAcceptanceDatabaseTest {
     }
 
     @Test
+    fun `Health identity survives Garmin promotion and a nonoverlapping time correction`() {
+        fun health(at: OffsetDateTime) = ImportRunningBatchRequest(listOf(ImportRunningRecordRequest(
+            externalId = "original-health", distance = 1000, durationSec = 600,
+            startTimestamp = at.toEpochSecond(), endTimestamp = at.plusMinutes(10).toEpochSecond(),
+            recordingMethod = "RECORDED", sourceBundleId = "com.garmin.android.apps.connectmobile",
+        )))
+        assertEquals(10, imports.importBatch(userId, health(start), receipt).awardedPoint)
+        assertEquals(1, imports.importGarmin(userId, batch("primary-garmin"), start.minusDays(1), false, receipt).updatedCount)
+        val corrected = imports.importBatch(userId, health(start.plusHours(1)), receipt)
+        assertEquals(1, corrected.duplicateCount)
+        assertEquals(0, corrected.awardedPoint)
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_point_history", Int::class.java))
+        assertEquals(1000L, leagueDistance())
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM running_record WHERE is_statistic_included = 1", Int::class.java))
+    }
+
+    @Test
     fun `concurrent Garmin and Health completions award one accepted interval only`() {
         val firstAtCompletion = CountDownLatch(1)
         val releaseFirst = CountDownLatch(1)

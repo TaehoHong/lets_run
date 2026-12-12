@@ -31,14 +31,7 @@ class AvatarController(
     fun put(@PathVariable id: Long, @RequestBody request: AvatarItemRequest): AvatarResponse {
 
         return authenticateWithUser { userId ->
-            avatarService.verifyAvatarExists(
-                userId = JwtPayloadParser.getUserId(),
-                avatarId = id
-            )
-
-             AvatarResponse(
-                avatarService.put(id, request.itemIds)
-            )
+            AvatarResponse(avatarService.put(userId, id, request.itemIds, request.hairColor))
         }
     }
 
@@ -46,30 +39,18 @@ class AvatarController(
     @PostMapping("/{id}/items")
     fun saveItem(@PathVariable id: Long, @RequestBody request: AvatarItemRequest): AvatarResponse {
 
-        avatarService.verifyAvatarExists(
-            userId = JwtPayloadParser.getUserId(),
-            avatarId = id
-        )
-
-        return AvatarResponse(
-            avatarService.addOrChangeItems(id, request.itemIds, request.hairColor)
-        )
+        return authenticateWithUser { userId ->
+            AvatarResponse(avatarService.addOrChangeItems(userId, id, request.itemIds, request.hairColor))
+        }
     }
 
     @ApiResponse(description = "헤어 색상만 변경")
     @PutMapping("/{id}/hair-color")
     fun updateHairColor(@PathVariable id: Long, @RequestBody hairColor: String): AvatarResponse {
 
-        avatarService.verifyAvatarExists(
-            userId = JwtPayloadParser.getUserId(),
-            avatarId = id
-        )
-
-        avatarService.updateHairColor(id, hairColor)
-
-        return AvatarResponse(
-            avatarService.getMainAvatar(JwtPayloadParser.getUserId())
-        )
+        return authenticateWithUser { userId ->
+            AvatarResponse(avatarService.updateHairColor(userId, id, hairColor))
+        }
     }
 
     @DeleteMapping("/{id}/items/{itemId}")

@@ -1,5 +1,6 @@
 package com.example.running.domain.league.repository
 
+import com.example.running.domain.league.entity.LeagueTier
 import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.league.entity.QLeagueSession.Companion.leagueSession
 import com.example.running.domain.league.enums.LeagueSessionState
@@ -19,6 +20,10 @@ interface LeagueSessionRepository : JpaRepository<LeagueSession, Long>, QLeagueS
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select session from LeagueSession session where session.id = :id")
     fun findForSettlement(@Param("id") id: Long): LeagueSession?
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select tier from LeagueTier tier where tier.id = :id")
+    fun lockTier(@Param("id") id: Int): LeagueTier
 
     fun findByIsActiveTrue(): LeagueSession?
 
@@ -42,6 +47,7 @@ class QLeagueSessionRepositoryImpl(
         return queryFactory.select(leagueSession.id)
             .from(leagueSession)
             .where(getWhereClause(state, cursor))
+            .orderBy(leagueSession.id.asc())
             .limit(size)
             .fetch()
 

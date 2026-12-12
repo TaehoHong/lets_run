@@ -78,32 +78,35 @@ class RunningRecordService(
     @Transactional(rollbackFor = [Exception::class])
     fun updateRecord(updateDto: RunningRecordUpdateDto, receivedAt: Instant = Instant.now()): RunningRecord {
         configurations.getOrCreateForUpdate(updateDto.userId)
-        return getByIdAndUserId(updateDto.runningRecordId, updateDto.userId)
-            .apply {
-                val mergedEnd = updateDto.endDatetime ?: endDatetime
-                if (isEnd || mergedEnd != null) {
-                    validation.validate(updateDto.startDatetime ?: startDatetime,
-                        requireNotNull(mergedEnd), updateDto.distance ?: distance,
-                        updateDto.durationSec ?: durationSec, updateDto.cadence ?: cadence,
-                        updateDto.heartRate ?: heartRate, updateDto.calorie ?: calorie, receivedAt)
-                } else {
-                    validation.metrics((updateDto.distance ?: distance) >= 0 && (updateDto.durationSec ?: durationSec) >= 0 &&
-                        (updateDto.calorie ?: calorie) >= 0 && (updateDto.cadence ?: cadence) in 0..255 &&
-                        (updateDto.heartRate ?: heartRate) in 0..255)
-                }
-                this.update(
-                    updateDto.shoeId,
-                    updateDto.distance,
-                    updateDto.durationSec,
-                    updateDto.cadence,
-                    updateDto.heartRate,
-                    updateDto.calorie,
-                    updateDto.startDatetime,
-                    updateDto.endDatetime
-                )
-            }.also { runningRecord ->
-                runningRecord.shoe?.id?.let { updateShoeTotalDistance(it) }
+        val record = getByIdAndUserId(updateDto.runningRecordId, updateDto.userId)
+        val previousShoeId = record.shoe?.id
+        val selectedShoe = updateDto.shoeId?.let { shoeService.getActiveShoe(updateDto.userId, it) }
+        return record.apply {
+            val mergedEnd = updateDto.endDatetime ?: endDatetime
+            if (isEnd || mergedEnd != null) {
+                validation.validate(updateDto.startDatetime ?: startDatetime,
+                    requireNotNull(mergedEnd), updateDto.distance ?: distance,
+                    updateDto.durationSec ?: durationSec, updateDto.cadence ?: cadence,
+                    updateDto.heartRate ?: heartRate, updateDto.calorie ?: calorie, receivedAt)
+            } else {
+                validation.metrics((updateDto.distance ?: distance) >= 0 && (updateDto.durationSec ?: durationSec) >= 0 &&
+                    (updateDto.calorie ?: calorie) >= 0 && (updateDto.cadence ?: cadence) in 0..255 &&
+                    (updateDto.heartRate ?: heartRate) in 0..255)
             }
+            this.update(
+                selectedShoe,
+                updateDto.distance,
+                updateDto.durationSec,
+                updateDto.cadence,
+                updateDto.heartRate,
+                updateDto.calorie,
+                updateDto.startDatetime,
+                updateDto.endDatetime
+            )
+        }.also { updated ->
+            if (previousShoeId != updated.shoe?.id) previousShoeId?.let { updateShoeTotalDistance(it) }
+            updated.shoe?.let { it.totalDistance = updateShoeTotalDistance(it.id) }
+        }
     }
 
     fun refreshShoeTotals(records: List<RunningRecord>) {

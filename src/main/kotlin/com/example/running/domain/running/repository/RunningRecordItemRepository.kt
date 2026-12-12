@@ -46,7 +46,7 @@ class RunningRecordItemJdbcRepositoryImpl(
         """.trimIndent()
 
         val batchArgs = records.map { record ->
-            arrayOf(
+            arrayOf<Any?>(
                 record.runningRecord.id,
                 record.distance,
                 record.durationSec,

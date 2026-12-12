@@ -8,6 +8,7 @@ import com.example.running.domain.activity.repository.ActivityProviderRepository
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import java.time.Instant
+import java.time.LocalDateTime
 
 typealias GarminConnectionStatus = ActivityConnectionStatus
 typealias GarminConnection = ActivityConnection
@@ -15,7 +16,7 @@ typealias GarminOAuthState = ActivityOAuthState
 typealias GarminInbox = ActivityInbox
 
 @Repository
-class GarminRepository(jdbc: JdbcTemplate) {
+class GarminRepository(private val jdbc: JdbcTemplate) {
     private val activityProviderRepository = ActivityProviderRepository(jdbc, "GARMIN")
 
     fun connection(userId: Long): GarminConnection? = activityProviderRepository.connection(userId)
@@ -50,6 +51,17 @@ class GarminRepository(jdbc: JdbcTemplate) {
     fun enqueue(hash: String, payload: String, now: Instant) = activityProviderRepository.enqueue(hash, payload, now)
 
     fun nextInbox(now: Instant): GarminInbox? = activityProviderRepository.nextInbox(now)
+
+    // The caller holds the inbox row. Its new availability time doubles as a claim token.
+    fun reservePermissionCheck(id: Long, until: LocalDateTime) {
+        check(jdbc.update("""UPDATE activity_webhook_inbox SET available_at = ?
+            WHERE provider = 'GARMIN' AND id = ? AND status = 'PENDING'""", until, id) == 1)
+    }
+
+    fun lockPermissionCheck(id: Long, until: LocalDateTime): Boolean =
+        jdbc.queryForList("""SELECT id FROM activity_webhook_inbox
+            WHERE provider = 'GARMIN' AND id = ? AND status = 'PENDING' AND available_at = ? FOR UPDATE""",
+            Long::class.java, id, until).isNotEmpty()
 
     fun completeInbox(id: Long, now: Instant) = activityProviderRepository.completeInbox(id, now)
 

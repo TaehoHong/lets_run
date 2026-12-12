@@ -10,7 +10,7 @@ interface UserItemRepository: JpaRepository<UserItem, Long>, QUserItemRepository
 }
 interface QUserItemRepository {
     fun findAllItemIdByUserIdAndItemIds(userId: Long, itemIds: List<Long>): List<Long>
-    fun findAllByItemIdIn(itemIds: List<Long>): List<UserItem>
+    fun findOwnedItems(userId: Long, itemIds: List<Long>): List<UserItem>
 }
 
 
@@ -20,17 +20,20 @@ class QUserItemRepositoryImpl(private val queryFactory: JPAQueryFactory): QUserI
     override fun findAllItemIdByUserIdAndItemIds(userId: Long, itemIds: List<Long>): List<Long> {
         return queryFactory.select(userItem.item.id)
             .from(userItem)
-            .where(userItem.user.id.eq(userId),
-                userItem.item.id.`in`(itemIds),
-                userItem.isEnabled.isTrue,
-                userItem.isExpired.isFalse
-            ).fetch()
-    }
-
-    override fun findAllByItemIdIn(itemIds: List<Long>): List<UserItem> {
-        return queryFactory.selectFrom(userItem)
-            .innerJoin(userItem.item).fetchJoin()
-            .where(userItem.item.id.`in`(itemIds))
+            .where(ownedItems(userId, itemIds))
             .fetch()
     }
+
+    override fun findOwnedItems(userId: Long, itemIds: List<Long>): List<UserItem> {
+        return queryFactory.selectFrom(userItem)
+            .innerJoin(userItem.item).fetchJoin()
+            .where(ownedItems(userId, itemIds))
+            .fetch()
+    }
+
+    private fun ownedItems(userId: Long, itemIds: List<Long>) =
+        userItem.user.id.eq(userId)
+            .and(userItem.item.id.`in`(itemIds))
+            .and(userItem.isEnabled.isTrue)
+            .and(userItem.isExpired.isFalse)
 }

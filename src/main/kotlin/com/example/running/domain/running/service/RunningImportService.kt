@@ -6,6 +6,7 @@ import com.example.running.domain.running.controller.dto.ImportRunningRecordRequ
 import com.example.running.domain.running.controller.dto.ImportRunningRecordStatus
 import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.entity.RunningRecordItem
+import com.example.running.domain.running.enums.RunningPointExclusionReason
 import com.example.running.domain.running.enums.RunningRecordSource
 import com.example.running.domain.running.enums.RunningRecordingMethod
 import com.example.running.domain.running.repository.RunningRecordItemRepository
@@ -125,23 +126,21 @@ class RunningImportService(
                                 record.externalId?.startsWith("health-connect:$GARMIN_HEALTH_APP_ID:") == true))
                 }
                 .singleOrNull()
-                ?.apply {
-                    this.source = RunningRecordSource.GARMIN
-                    externalId = request.externalId
-                    sourceAppId = null
-                    sourceAppName = null
-                }
+                ?.also { promoteHealthMirror(it, request.externalId) }
         } else null
 
         if (sameExternalRecord != null) {
             val previousEnd = sameExternalRecord.endDatetime
+            val distanceChanged = sameExternalRecord.distance != request.distance
             sameExternalRecord.updateImported(request, startDatetime, endDatetime)
             if (request.items.isNotEmpty()) {
                 replaceItems(sameExternalRecord.id, request)
             } else {
                 logger.info("Running import update preserved existing items: incomingItemsEmpty=true")
             }
-            if (source == RunningRecordSource.GARMIN) recordService.refreshShoeTotals(listOf(sameExternalRecord))
+            if (distanceChanged && sameExternalRecord.isStatisticIncluded && sameExternalRecord.shoe != null) {
+                recordService.refreshShoeTotals(listOf(sameExternalRecord))
+            }
             if (sameExternalRecord.acceptanceStatus == RunningAcceptanceStatus.ACCEPTED &&
                 sameExternalRecord.isStatisticIncluded && previousEnd != null && endDatetime.isAfter(previousEnd)) {
                 notifications.recordCompletion(userId, endDatetime.toInstant())
@@ -190,6 +189,31 @@ class RunningImportService(
             acceptedForLeague = result.acceptedForLeague,
             personalOnly = savedRecord.acceptanceStatus == RunningAcceptanceStatus.PERSONAL_ONLY,
         )
+    }
+
+    private fun promoteHealthMirror(record: RunningRecord, garminId: String) {
+        // Keep the original key as a non-counting duplicate, even if Health later changes both times.
+        val mirror = record.externalId?.let { healthId ->
+            RunningRecord(
+                user = record.user, source = RunningRecordSource.HEALTH, externalId = healthId,
+                startDatetime = record.originalStartDatetime ?: record.startDatetime,
+                endDatetime = record.originalEndDatetime ?: record.endDatetime,
+                distance = record.distance, durationSec = record.durationSec,
+                importedDatetime = record.importedDatetime, recordingMethod = record.recordingMethod,
+                sourceAppId = record.sourceAppId, sourceAppName = record.sourceAppName,
+            ).apply {
+                finishAcceptance(RunningAcceptanceStatus.DUPLICATE, false, RunningPointExclusionReason.OVERLAPPING_ACTIVITY)
+            }
+        }
+        record.source = RunningRecordSource.GARMIN
+        record.externalId = garminId
+        record.sourceAppId = null
+        record.sourceAppName = null
+        if (mirror != null) {
+            // Release the unique (user, source, external ID) before inserting the duplicate in this transaction.
+            runningRecordRepository.flush()
+            runningRecordRepository.save(mirror)
+        }
     }
 
     private fun resolveNextLastSyncedAt(
