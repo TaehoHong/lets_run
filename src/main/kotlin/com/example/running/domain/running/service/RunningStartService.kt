@@ -1,5 +1,7 @@
 package com.example.running.domain.running.service
 
+import com.example.running.domain.activitylog.model.ActivityLogType
+import com.example.running.domain.activitylog.aspect.RecordActivityLog
 import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.service.dto.StartRunningDto
 import com.example.running.domain.shoe.service.ShoeService
@@ -16,6 +18,7 @@ class RunningStartService(
 ) {
 
     @Transactional(rollbackFor = [Exception::class])
+    @RecordActivityLog(ActivityLogType.RUN_START)
     fun startRecord(userId: Long, startDateTime: OffsetDateTime): StartRunningDto {
         configurations.getOrCreateForUpdate(userId)
         val shoeId = shoeService.findMainShoe(userId)?.id

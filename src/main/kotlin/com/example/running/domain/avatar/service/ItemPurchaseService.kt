@@ -1,5 +1,7 @@
 package com.example.running.domain.avatar.service
 
+import com.example.running.domain.activitylog.model.ActivityLogType
+import com.example.running.domain.activitylog.aspect.RecordActivityLog
 import com.example.running.domain.point.enums.PointTypeName
 import com.example.running.domain.point.service.UserPointService
 import com.example.running.domain.point.service.dto.PointUsageDto
@@ -15,6 +17,7 @@ class ItemPurchaseService (
 ) {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
+    @RecordActivityLog(ActivityLogType.ITEM_PURCHASE)
     fun purchase(userId: Long, itemIds: List<Long>) {
         val items = itemService.getPurchasableItems(itemIds)
         // Keep the balance lock through the ownership check, grant and ledger writes.

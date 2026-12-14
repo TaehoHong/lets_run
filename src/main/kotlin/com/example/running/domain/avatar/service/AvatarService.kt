@@ -1,5 +1,7 @@
 package com.example.running.domain.avatar.service
 
+import com.example.running.domain.activitylog.model.ActivityLogType
+import com.example.running.domain.activitylog.aspect.RecordActivityLog
 import com.example.running.domain.avatar.entity.Avatar
 import com.example.running.domain.avatar.repository.AvatarRepository
 import com.example.running.domain.avatar.service.dto.AvatarDto
@@ -51,6 +53,7 @@ class AvatarService(
     }
 
     @Transactional(rollbackFor = [Exception::class])
+    @RecordActivityLog(ActivityLogType.ITEM_EQUIP)
     fun put(userId: Long, avatarId: Long, itemIds: List<Long>, hairColor: String?): AvatarDto {
         val avatar = ownedAvatar(userId, avatarId)
         hairColor?.let { applyHairColor(avatar, it) }
@@ -63,6 +66,7 @@ class AvatarService(
     }
 
     @Transactional(rollbackFor = [Exception::class])
+    @RecordActivityLog(ActivityLogType.ITEM_EQUIP)
     fun addOrChangeItems(userId: Long, avatarId: Long, itemIds: List<Long>, hairColor: String? = null): AvatarDto {
         val avatar = ownedAvatar(userId, avatarId)
         hairColor?.let { applyHairColor(avatar, it) }

@@ -1,5 +1,7 @@
 package com.example.running.domain.running.service
 
+import com.example.running.domain.activitylog.model.ActivityLogType
+import com.example.running.domain.activitylog.aspect.RecordActivityLog
 import com.example.running.domain.point.service.UserPointService
 import com.example.running.domain.running.repository.RunningRecordRepository
 import com.example.running.domain.running.service.dto.EndRunningDto
@@ -22,6 +24,7 @@ class RunningEndService(
     private val acceptance: RunningAcceptanceService,
 ) {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
+    @RecordActivityLog(ActivityLogType.RUN_FINISH)
     fun end(updateRunningDto: RunningRecordUpdateDto, receivedAt: Instant = Instant.now()): EndRunningDto {
         configurations.getOrCreateForUpdate(updateRunningDto.userId)
         val stored = runningRecordRepository.findOwnedForUpdate(updateRunningDto.runningRecordId, updateRunningDto.userId)

@@ -1,6 +1,7 @@
 package com.example.running.domain.user.controller
 
 import com.example.running.common.service.S3Service
+import com.example.running.domain.activitylog.service.ActivityLogRetentionService
 import com.example.running.domain.auth.entity.OAuthToken
 import com.example.running.domain.auth.service.AppleTokenRevokeService
 import com.example.running.domain.auth.service.OAuthTokenService
@@ -24,6 +25,7 @@ import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import java.time.LocalDateTime
 import kotlin.test.*
 
 class UserProfileHttpTest {
@@ -33,8 +35,9 @@ class UserProfileHttpTest {
     private val apple = mock(AppleTokenRevokeService::class.java)
     private val notifications = mock(NotificationService::class.java)
     private val garmin = mock(GarminConnectionService::class.java)
+    private val activityLogRetention = mock(ActivityLogRetentionService::class.java)
     private val storage = mock(S3Service::class.java)
-    private val service = UserService(accounts, users, tokens, apple, notifications, garmin)
+    private val service = UserService(accounts, users, tokens, apple, notifications, garmin, activityLogRetention)
     private val controller = UserController(accounts, service, mock(UserConfigurationService::class.java), storage)
     private val user = User(7).apply { updateProfile("Runner", "/profile-images/7/previous.jpg") }
     private val photo = MockMultipartFile("profileImage", byteArrayOf(1))
@@ -63,11 +66,12 @@ class UserProfileHttpTest {
         assertEquals("Runner", user.nickname)
         assertEquals("/profile-images/7/previous.jpg", user.profileImageUrl)
         verify(tokens, never()).deleteAllByUserId(7)
-        verifyNoInteractions(storage, accounts, notifications, garmin)
+        verifyNoInteractions(storage, accounts, notifications, garmin, activityLogRetention)
 
         mvc.perform(delete("/api/v1/users/me")).andExpect(status().isOk)
         assertTrue(user.isDeleted)
         verify(tokens).deleteAllByUserId(7)
+        verify(activityLogRetention).schedulePurgeOnWithdrawal(eq(7L), any(LocalDateTime::class.java) ?: LocalDateTime.MIN)
         verify(storage).deleteProfileImage("/profile-images/7/previous.jpg")
     }
 

@@ -61,6 +61,7 @@ class SecurityConfig(
                 authorizeHttpRequests.requestMatchers(HttpMethod.PATCH, "/api/v1/users/agreement").authenticated()
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/users/points").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/user-activity").authenticated()
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/oauth/*").permitAll()
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/auth/*").permitAll()

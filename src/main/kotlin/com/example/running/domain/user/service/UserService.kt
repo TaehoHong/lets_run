@@ -1,5 +1,6 @@
 package com.example.running.domain.user.service
 
+import com.example.running.domain.activitylog.service.ActivityLogRetentionService
 import com.example.running.domain.auth.service.AppleTokenRevokeService
 import com.example.running.domain.auth.service.OAuthTokenService
 import com.example.running.domain.auth.service.dto.UserCreationDto
@@ -15,6 +16,8 @@ import com.example.running.exception.ApiError
 import com.example.running.exception.ApiException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 
 @Service
 class UserService(
@@ -24,6 +27,7 @@ class UserService(
     private val appleTokenRevokeService: AppleTokenRevokeService,
     private val notificationService: NotificationService,
     private val garminConnectionService: GarminConnectionService,
+    private val activityLogRetention: ActivityLogRetentionService,
 ) {
     @Transactional(rollbackFor = [Exception::class])
     fun save(userCreationDto: UserCreationDto): User {
@@ -92,6 +96,7 @@ class UserService(
 
         // 연결된 계정도 비활성화
         userAccountService.disableAllByUserId(userId)
+        activityLogRetention.schedulePurgeOnWithdrawal(userId, LocalDateTime.now(ZoneOffset.UTC))
         return previous
     }
 

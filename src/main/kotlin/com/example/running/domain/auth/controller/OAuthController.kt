@@ -1,5 +1,7 @@
 package com.example.running.domain.auth.controller
 
+import com.example.running.domain.activitylog.model.ActivityLogType
+import com.example.running.domain.activitylog.aspect.RecordActivityLog
 import com.example.running.domain.auth.controller.dto.TokenResponse
 import com.example.running.domain.auth.service.OAuthService
 import com.example.running.domain.auth.service.OAuthTokenService
@@ -25,6 +27,7 @@ class OAuthController(
         description = "Google/Apple OAuth2 계정이 없는 경우 회원가입, Apple의 경우 refresh token 저장"
     )
     @GetMapping
+    @RecordActivityLog(ActivityLogType.LOGIN)
     fun getToken(@PathVariable provider: String, @RequestParam code: String): TokenResponse {
         val accountTypeName = AccountTypeName.getByNameIgnoreCase(provider)
 

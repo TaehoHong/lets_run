@@ -1,5 +1,6 @@
 package com.example.running.domain.garmin.service
 
+import com.example.running.domain.activitylog.service.ActivityLogRetentionService
 import com.example.running.domain.auth.service.AppleTokenRevokeService
 import com.example.running.domain.auth.service.OAuthTokenService
 import com.example.running.domain.notification.service.NotificationService
@@ -22,7 +23,8 @@ class GarminWithdrawalTest {
         val user = User(7)
         `when`(users.findByIdForUpdate(7)).thenReturn(user)
         `when`(tokens.findAllByUserId(7)).thenReturn(emptyList())
-        val service = UserService(accounts, users, tokens, mock(AppleTokenRevokeService::class.java), notifications, garmin)
+        val service = UserService(accounts, users, tokens, mock(AppleTokenRevokeService::class.java), notifications, garmin,
+            mock(ActivityLogRetentionService::class.java))
         service.withdraw(7)
         assertTrue(user.isDeleted)
         verify(garmin).stopImport(7)
