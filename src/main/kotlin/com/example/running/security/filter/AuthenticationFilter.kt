@@ -2,6 +2,7 @@ package com.example.running.security.filter
 
 import com.example.running.config.properties.JwtProperties
 import com.example.running.exception.ErrorResponse
+import com.example.running.mcp.config.McpEndpoints
 import com.example.running.security.exception.TokenException
 import com.example.running.security.service.TokenService
 import com.example.running.security.vo.AuthenticationVo
@@ -26,6 +27,7 @@ class AuthenticationFilter(
     private val log = KotlinLogging.logger{}
 
     override fun shouldNotFilter(request: HttpServletRequest): Boolean =
+        McpEndpoints.matches(request) || McpEndpoints.matchesOAuth(request) ||
         (request.method == "GET" && request.requestURI == "/api/v1/garmin/callback") ||
         (request.method == "POST" && request.requestURI == "/api/v1/garmin/webhook")
 

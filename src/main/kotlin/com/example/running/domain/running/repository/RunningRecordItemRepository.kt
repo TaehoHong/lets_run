@@ -1,6 +1,10 @@
 package com.example.running.domain.running.repository
 
+import com.example.running.domain.running.entity.QRunningRecord.Companion.runningRecord
+import com.example.running.domain.running.entity.QRunningRecordItem.Companion.runningRecordItem
 import com.example.running.domain.running.entity.RunningRecordItem
+import com.example.running.domain.running.enums.RunningRecordSource
+import com.querydsl.core.types.Projections
 import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying
@@ -25,6 +29,24 @@ interface RunningRecordItemRepository: JpaRepository<RunningRecordItem, Long>, R
 class RunningRecordItemQueryRepository(
     private val queryFactory: JPAQueryFactory
 ) {
+    fun findAnalysisItems(
+        memberId: Long,
+        sources: Set<RunningRecordSource>,
+        runId: Long,
+        limit: Int,
+    ): List<RunAnalysisItem> {
+        if (sources.intersect(analysisSources).isEmpty()) return emptyList()
+        return queryFactory.select(Projections.constructor(
+            RunAnalysisItem::class.java, runningRecordItem.distance, runningRecordItem.durationSec,
+            runningRecordItem.heartRate, runningRecordItem.cadence, runningRecordItem.orderIndex,
+        )).from(runningRecordItem)
+            .join(runningRecordItem.runningRecord, runningRecord)
+            .where(runningRecord.id.eq(runId), runningRecord.visibleForAnalysis(memberId, sources))
+            .orderBy(runningRecordItem.orderIndex.asc(), runningRecordItem.id.asc())
+            .limit(limit.toLong())
+            .setHint("jakarta.persistence.query.timeout", ANALYSIS_QUERY_TIMEOUT_MS)
+            .fetch()
+    }
 }
 
 interface RunningRecordItemJdbcRepository {

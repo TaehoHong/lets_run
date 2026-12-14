@@ -139,6 +139,15 @@ class TokenService(
         return payload.id
     }
 
+    // Refresh JWTs always carry false, so only the verified agreed access claim can authorize MCP consent.
+    fun hasAgreedAccessClaims(tokenHeader: String): Boolean {
+        if (!tokenHeader.startsWith(JwtProperties.TOKEN_PREFIX)) return false
+        return runCatching {
+            val claims = getClaims(tokenHeader.removePrefix(JwtProperties.TOKEN_PREFIX)).payload as Claims
+            claims["isAgreedOnTerms"] == true
+        }.getOrDefault(false)
+    }
+
     fun getEmail(token: String): String {
         val payload: Claims = getClaims(token).payload as Claims
 

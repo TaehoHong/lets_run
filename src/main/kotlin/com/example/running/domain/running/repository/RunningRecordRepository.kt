@@ -5,7 +5,11 @@ import com.example.running.domain.running.entity.QRunningRecord.Companion.runnin
 import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.enums.RunningAcceptanceStatus
 import com.example.running.domain.running.enums.RunningRecordSource
+import com.example.running.domain.running.service.dto.METERS_PER_KILOMETER
+import com.example.running.domain.running.service.dto.RunAnalysisFilter
+import com.example.running.domain.shoe.entity.QShoe.Companion.shoe
 import com.querydsl.core.BooleanBuilder
+import com.querydsl.core.types.Projections
 import com.querydsl.core.types.dsl.Expressions
 import com.querydsl.jpa.impl.JPAQueryFactory
 import jakarta.persistence.LockModeType
@@ -14,6 +18,7 @@ import org.springframework.data.jpa.repository.Query
 import org.springframework.data.jpa.repository.Lock
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 @Repository
 interface RunningRecordRepository : JpaRepository<RunningRecord, Long>, QRunningRecordRepository {
@@ -48,6 +53,14 @@ interface QRunningRecordRepository {
     ): List<RunningRecord>
 
     fun findAllByCursor(userId: Long, request: RunningRecordSearchRequest): List<RunningRecord>
+    fun findAnalysisRows(
+        memberId: Long,
+        sources: Set<RunningRecordSource>,
+        limit: Int,
+        filter: RunAnalysisFilter? = null,
+        after: RunAnalysisPosition? = null,
+        ids: Set<Long>? = null,
+    ): List<RunAnalysisRow>
     fun existsByCursor(userId: Long, cursor: Long?, request: RunningRecordSearchRequest): Boolean
     fun sumDistanceByShoeId(shoeId: Long): Long
     fun findOverlapCandidates(userId: Long, start: OffsetDateTime, end: OffsetDateTime): List<RunningRecord>
@@ -72,9 +85,7 @@ class QRunningRecordRepositoryImpl(
     ): List<RunningRecord> {
         return queryFactory.selectFrom(runningRecord)
             .where(
-                runningRecord.user.id.eq(userId),
-                runningRecord.isStatisticIncluded.isTrue,
-                runningRecord.isEnd.isTrue,
+                runningRecord.finishedFor(userId),
                 runningRecord.startDatetime.between(start, end)
             ).fetch()
     }
@@ -100,10 +111,7 @@ class QRunningRecordRepositoryImpl(
     }
 
     private fun getBooleanBuilder(userId: Long, cursor: Long?, request: RunningRecordSearchRequest): BooleanBuilder {
-        val booleanBuilder = BooleanBuilder()
-            .and(runningRecord.user.id.eq(userId))
-            .and(runningRecord.isStatisticIncluded.isTrue)
-            .and(runningRecord.isEnd.isTrue)
+        val booleanBuilder = BooleanBuilder(runningRecord.finishedFor(userId))
 
         if (cursor != null) {
             booleanBuilder.and(runningRecord.id.lt(cursor))
@@ -118,6 +126,59 @@ class QRunningRecordRepositoryImpl(
         }
 
         return booleanBuilder
+    }
+
+    override fun findAnalysisRows(
+        memberId: Long,
+        sources: Set<RunningRecordSource>,
+        limit: Int,
+        filter: RunAnalysisFilter?,
+        after: RunAnalysisPosition?,
+        ids: Set<Long>?,
+    ): List<RunAnalysisRow> {
+        val scopedSources = sources.intersect(filter?.sources ?: sources).intersect(analysisSources)
+        if (scopedSources.isEmpty() || ids?.isEmpty() == true) return emptyList()
+
+        val method = runningRecord.analysisRecordingMethod()
+        val conditions = BooleanBuilder(runningRecord.visibleForAnalysis(memberId, scopedSources))
+        ids?.let { conditions.and(runningRecord.id.`in`(it)) }
+        after?.let {
+            conditions.and(runningRecord.startDatetime.lt(it.startedAt).or(
+                runningRecord.startDatetime.eq(it.startedAt).and(runningRecord.id.lt(it.runId)),
+            ))
+        }
+        if (filter != null) {
+            val start = filter.from.atStartOfDay(filter.timeZone).withZoneSameInstant(ZoneOffset.UTC).toOffsetDateTime()
+            val end = filter.toExclusive.atStartOfDay(filter.timeZone).withZoneSameInstant(ZoneOffset.UTC).toOffsetDateTime()
+            conditions.and(runningRecord.startDatetime.goe(start)).and(runningRecord.startDatetime.lt(end))
+            filter.minDistanceMeters?.let { conditions.and(runningRecord.distance.goe(it)) }
+            filter.maxDistanceMeters?.let { conditions.and(runningRecord.distance.loe(it)) }
+            if (filter.minPaceSecPerKm != null || filter.maxPaceSecPerKm != null) {
+                val pace = runningRecord.durationSec.doubleValue().multiply(METERS_PER_KILOMETER.toDouble())
+                    .divide(runningRecord.distance.doubleValue().nullif(0.0))
+                filter.minPaceSecPerKm?.let { conditions.and(pace.goe(it)) }
+                filter.maxPaceSecPerKm?.let { conditions.and(pace.loe(it)) }
+            }
+            if (filter.minHeartRateBpm != null || filter.maxHeartRateBpm != null) {
+                conditions.and(runningRecord.heartRate.gt(0.toShort()))
+                filter.minHeartRateBpm?.let { conditions.and(runningRecord.heartRate.goe(it.toShort())) }
+                filter.maxHeartRateBpm?.let { conditions.and(runningRecord.heartRate.loe(it.toShort())) }
+            }
+            filter.recordingMethods?.let { conditions.and(method.`in`(it)) }
+            filter.shoeId?.let { conditions.and(shoe.id.eq(it)) }
+        }
+
+        return queryFactory.select(Projections.constructor(
+            RunAnalysisRow::class.java, runningRecord.id, runningRecord.startDatetime,
+            runningRecord.distance, runningRecord.durationSec, runningRecord.heartRate, runningRecord.cadence,
+            runningRecord.source, method, shoe.id,
+        )).from(runningRecord)
+            .leftJoin(runningRecord.shoe, shoe).on(shoe.user.id.eq(memberId))
+            .where(conditions)
+            .orderBy(runningRecord.startDatetime.desc(), runningRecord.id.desc())
+            .limit(limit.toLong())
+            .setHint("jakarta.persistence.query.timeout", ANALYSIS_QUERY_TIMEOUT_MS)
+            .fetch()
     }
 
     override fun sumDistanceByShoeId(shoeId: Long): Long {

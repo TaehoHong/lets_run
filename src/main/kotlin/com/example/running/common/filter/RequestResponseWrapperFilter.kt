@@ -2,6 +2,7 @@ package com.example.running.common.filter
 
 import com.example.running.common.MultipleReadableRequestWrapper
 import com.example.running.common.RequestBodyTooLargeException
+import com.example.running.mcp.config.McpEndpoints
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -14,6 +15,9 @@ import java.time.Instant
 class RequestResponseWrapperFilter(
     private val completedRecordMaxBytes: Int = 32 * 1024 * 1024,
 ): OncePerRequestFilter() {
+
+    override fun shouldNotFilter(request: HttpServletRequest): Boolean =
+        McpEndpoints.matches(request) || McpEndpoints.matchesOAuth(request)
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, filterChain: FilterChain) {
 

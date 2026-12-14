@@ -44,6 +44,10 @@ class SecurityConfig(
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/garmin/authorization").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/garmin/connection").authenticated()
 
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/mcp/authorization-requests", "/api/v1/mcp/connections").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/mcp/authorization-requests").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/mcp/connections/*").authenticated()
+
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/users").permitAll()
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/users/me").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.PATCH, "/api/v1/users/me").authenticated()
