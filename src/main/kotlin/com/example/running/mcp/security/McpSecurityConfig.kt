@@ -53,9 +53,13 @@ class McpSecurityConfig {
                 return
             }
             val path = McpEndpoints.path(request)
-            val credentialPost = request.method == "POST" &&
-                (path == McpEndpoints.OAUTH_TOKEN || path == McpEndpoints.OAUTH_REVOKE)
-            if (settings.enabled && (McpEndpoints.matches(request) || credentialPost)) {
+            val requiresNoQuery = when (path) {
+                McpEndpoints.OAUTH_TOKEN, McpEndpoints.OAUTH_REVOKE, McpEndpoints.OAUTH_POLL,
+                McpEndpoints.APP_PREVIEW_CODE -> request.method == "POST"
+                McpEndpoints.OAUTH_OPEN -> true
+                else -> McpEndpoints.matches(request)
+            }
+            if (settings.enabled && requiresNoQuery) {
                 response.status = HttpServletResponse.SC_BAD_REQUEST
                 return
             }
@@ -67,7 +71,10 @@ class McpSecurityConfig {
     }).apply {
         setName("mcpQueryPrivacyFilter")
         order = Ordered.HIGHEST_PRECEDENCE + 10
-        addUrlPatterns(McpEndpoints.TOOL, McpEndpoints.METADATA, *McpEndpoints.oauthPaths.toTypedArray())
+        addUrlPatterns(
+            McpEndpoints.TOOL, McpEndpoints.METADATA, McpEndpoints.APP_AUTHORIZATION_REQUESTS, McpEndpoints.APP_PREVIEW_CODE,
+            *McpEndpoints.oauthPaths.toTypedArray(),
+        )
     }
 }
 

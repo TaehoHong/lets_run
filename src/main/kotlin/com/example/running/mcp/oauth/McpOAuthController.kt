@@ -4,7 +4,12 @@ import com.example.running.config.properties.JwtProperties
 import com.example.running.helper.authenticateWithUser
 import com.example.running.mcp.config.McpEndpoints
 import com.example.running.security.service.TokenService
+import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpHeaders
@@ -32,7 +37,12 @@ import java.util.Collections
 @RestController
 @Profile("mcp-local")
 @ConditionalOnProperty(name = ["runtaeho.mcp.enabled", "runtaeho.mcp.oauth.enabled"], havingValue = "true")
-internal class McpOAuthController(private val oauth: McpOAuthService) {
+internal class McpOAuthController(private val oauth: McpOAuthService, private val mapper: ObjectMapper) {
+    private val browserOrigin = URI.create(oauth.issuer).let { issuer ->
+        val port = if (issuer.port == 443) -1 else issuer.port
+        URI(issuer.scheme, null, issuer.host.lowercase(), port, null, null, null).toASCIIString()
+    }
+
     @GetMapping(McpEndpoints.OAUTH_METADATA)
     fun metadata(): ResponseEntity<Any> = noStore().body(mapOf(
         "issuer" to oauth.issuer,
@@ -49,12 +59,13 @@ internal class McpOAuthController(private val oauth: McpOAuthService) {
     ))
 
     @GetMapping(McpEndpoints.OAUTH_AUTHORIZE)
-    fun authorize(request: HttpServletRequest): ResponseEntity<Any> {
+    fun authorize(request: HttpServletRequest, response: HttpServletResponse) {
         val clientId = request.single("client_id") ?: throw McpOAuthFailure("invalid_request")
-        val registeredUri = oauth.client(clientId).redirectUri.toASCIIString()
+        val client = oauth.client(clientId)
+        val registeredUri = client.redirectUri.toASCIIString()
         if (request.single("redirect_uri") != registeredUri) throw McpOAuthFailure("invalid_request")
         val state = request.single("state")?.takeIf { it.length <= 512 }
-        return try {
+        try {
             if (request.single("response_type") != "code") throw McpOAuthFailure("unsupported_response_type")
             oauth.requireResource(request.single("resource"))
             oauth.requireScope(request.single("scope"))
@@ -63,25 +74,53 @@ internal class McpOAuthController(private val oauth: McpOAuthService) {
             )
             val cookie = ResponseCookie.from(BROWSER_COOKIE, handoff.browser)
                 .httpOnly(true).secure(true).sameSite("Lax").path("/").maxAge(REQUEST_SECONDS).build()
-            redirect(withQuery(APP_HANDOFF, "request" to handoff.request))
-                .header(HttpHeaders.SET_COOKIE, cookie.toString())
-                .build()
+            val nonce = McpOAuthPages.nonce()
+            val page = McpOAuthPages.authorize(oauth.issuer, client.name, handoff.request, handoff.userCode, nonce)
+            response.setHeader(HttpHeaders.SET_COOKIE, cookie.toString())
+            response.writeOAuthPage(nonce, page)
         } catch (failure: McpOAuthFailure) {
-            oauthRedirect(registeredUri, state, "error" to failure.error)
+            response.noStoreHeaders()
+            response.status = HttpStatus.FOUND.value()
+            response.setHeader(HttpHeaders.LOCATION, oauthRedirectUri(registeredUri, state, "error" to failure.error).toASCIIString())
         }
+    }
+
+    @GetMapping(McpEndpoints.OAUTH_OPEN)
+    fun open(response: HttpServletResponse) {
+        val nonce = McpOAuthPages.nonce()
+        response.writeOAuthPage(nonce, McpOAuthPages.open(nonce))
+    }
+
+    @PostMapping(McpEndpoints.OAUTH_POLL, consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun poll(request: HttpServletRequest, response: HttpServletResponse) {
+        if (Collections.list(request.getHeaders(HttpHeaders.ORIGIN)).singleOrNull() != browserOrigin) {
+            throw McpOAuthFailure("invalid_request", HttpStatus.FORBIDDEN)
+        }
+        val id = request.jsonStringField(mapper, "request")
+        val callback = oauth.completeIfReady(id, request.browserCookie())
+        if (callback == null) {
+            response.noStoreHeaders()
+            response.status = HttpStatus.NO_CONTENT.value()
+            return
+        }
+        response.writeOAuthJson(mapper, mapOf("redirectUrl" to callbackUri(callback).toASCIIString()))
     }
 
     @GetMapping(McpEndpoints.OAUTH_COMPLETE)
     fun complete(request: HttpServletRequest): ResponseEntity<Any> {
         val id = request.single("request") ?: throw McpOAuthFailure("invalid_request")
         val callback = oauth.complete(id, request.browserCookie(), request.single("proof"))
+        return redirect(callbackUri(callback)).build()
+    }
+
+    private fun callbackUri(callback: Callback): URI {
         val redirect = oauth.client(callback.clientId).redirectUri.toASCIIString()
         val code = callback.code
-        return oauthRedirect(redirect, callback.state, if (code == null) "error" to "access_denied" else "code" to code)
+        return oauthRedirectUri(redirect, callback.state, if (code == null) "error" to "access_denied" else "code" to code)
     }
 
     @PostMapping(McpEndpoints.OAUTH_TOKEN)
-    fun token(request: HttpServletRequest): ResponseEntity<Any> {
+    fun token(request: HttpServletRequest, response: HttpServletResponse) {
         val form = request.form()
         val clientId = form.required("client_id")
         oauth.client(clientId)
@@ -93,7 +132,7 @@ internal class McpOAuthController(private val oauth: McpOAuthService) {
             null -> throw McpOAuthFailure("invalid_request")
             else -> throw McpOAuthFailure("unsupported_grant_type")
         }
-        return noStore().body(tokens)
+        response.writeOAuthJson(mapper, tokens)
     }
 
     @PostMapping(McpEndpoints.OAUTH_REVOKE)
@@ -108,15 +147,13 @@ internal class McpOAuthController(private val oauth: McpOAuthService) {
     @ExceptionHandler(McpOAuthFailure::class)
     fun failure(error: McpOAuthFailure): ResponseEntity<Any> = oauthError(error)
 
-    private fun oauthRedirect(registeredUri: String, state: String?, result: Pair<String, String>): ResponseEntity<Any> {
+    private fun oauthRedirectUri(registeredUri: String, state: String?, result: Pair<String, String>): URI {
         val query = listOfNotNull(result, state?.let { "state" to it }, "iss" to oauth.issuer)
-        return redirect(withQuery(registeredUri, *query.toTypedArray())).build()
+        return withQuery(registeredUri, *query.toTypedArray())
     }
 
     private companion object {
-        const val APP_HANDOFF = "runtaeho-dev://user/mcp-connection"
         const val BROWSER_COOKIE = "__Host-runtaeho-mcp"
-        const val MAX_FORM_BYTES = 4096
 
         val formConverter = FormHttpMessageConverter()
 
@@ -124,14 +161,12 @@ internal class McpOAuthController(private val oauth: McpOAuthService) {
             cookies?.filter { it.name == BROWSER_COOKIE }?.singleOrNull()?.value
 
         fun HttpServletRequest.form(): Map<String, String> {
-            if (contentLengthLong > MAX_FORM_BYTES) throw McpOAuthFailure("invalid_request")
             val charset = runCatching { contentType?.let(MediaType::parseMediaType) }.getOrNull()
             if (charset?.type != "application" || charset.subtype != "x-www-form-urlencoded" ||
                 (charset.charset != null && charset.charset != UTF_8)
             ) throw McpOAuthFailure("invalid_request")
             val parsed: MultiValueMap<String, String> = try {
-                val bytes = inputStream.readNBytes(MAX_FORM_BYTES + 1)
-                if (bytes.size > MAX_FORM_BYTES) throw McpOAuthFailure("invalid_request")
+                val bytes = readOAuthBody()
                 formConverter.read(null, object : HttpInputMessage {
                     override fun getHeaders(): HttpHeaders = HttpHeaders().apply { contentType = charset }
                     override fun getBody() = bytes.inputStream()
@@ -157,19 +192,26 @@ internal class McpOAuthController(private val oauth: McpOAuthService) {
 internal class McpConsentController(
     private val oauth: McpOAuthService,
     private val appTokens: TokenService,
+    private val mapper: ObjectMapper,
 ) {
-    @GetMapping(REQUESTS)
-    fun preview(request: HttpServletRequest): ResponseEntity<Any> = withAppMember(request) { member ->
+    @GetMapping(McpEndpoints.APP_AUTHORIZATION_REQUESTS)
+    fun preview(request: HttpServletRequest, response: HttpServletResponse) = withAppMember(request) { member ->
         val id = request.single("request") ?: throw McpOAuthFailure("invalid_request")
-        noStore().body(oauth.preview(id, member))
+        response.writeOAuthJson(mapper, oauth.preview(id, member))
     }
 
-    @PostMapping(REQUESTS, consumes = [MediaType.APPLICATION_JSON_VALUE])
-    fun decide(request: HttpServletRequest, @RequestBody decision: ConsentDecision): ResponseEntity<Any> = withAppMember(request) { member ->
+    @PostMapping(McpEndpoints.APP_PREVIEW_CODE, consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun previewCode(request: HttpServletRequest, response: HttpServletResponse) = withAppMember(request) { member ->
+        val code = request.jsonStringField(mapper, "code")
+        response.writeOAuthJson(mapper, oauth.previewCode(code, member))
+    }
+
+    @PostMapping(McpEndpoints.APP_AUTHORIZATION_REQUESTS, consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun decide(request: HttpServletRequest, response: HttpServletResponse, @RequestBody decision: ConsentDecision) = withAppMember(request) { member ->
         val id = decision.request ?: throw McpOAuthFailure("invalid_request")
         val proof = oauth.decide(id, member, decision.decision ?: throw McpOAuthFailure("invalid_request"))
         val url = withQuery("${oauth.issuer}${McpEndpoints.OAUTH_COMPLETE}", "request" to id, "proof" to proof)
-        noStore().body(mapOf("continueUrl" to url.toASCIIString()))
+        response.writeOAuthJson(mapper, mapOf("continueUrl" to url.toASCIIString()))
     }
 
     @GetMapping(CONNECTIONS)
@@ -189,7 +231,7 @@ internal class McpConsentController(
     @ExceptionHandler(HttpMessageNotReadableException::class)
     fun unreadable(): ResponseEntity<Any> = oauthError(McpOAuthFailure("invalid_request"))
 
-    private fun withAppMember(request: HttpServletRequest, use: (Long) -> ResponseEntity<Any>): ResponseEntity<Any> {
+    private fun <T> withAppMember(request: HttpServletRequest, use: (Long) -> T): T {
         val header = Collections.list(request.getHeaders(JwtProperties.ACCESS_TOKEN_HEADER)).singleOrNull()
         if (header == null || !appTokens.hasAgreedAccessClaims(header)) {
             throw McpOAuthFailure("invalid_token", HttpStatus.UNAUTHORIZED)
@@ -197,16 +239,62 @@ internal class McpConsentController(
         return authenticateWithUser(use)
     }
 
-    data class ConsentDecision(val request: String? = null, val decision: String? = null)
+    data class ConsentDecision(val request: String? = null, val decision: String? = null) {
+        override fun toString() = "ConsentDecision"
+    }
 
     private companion object {
-        const val REQUESTS = "/api/v1/mcp/authorization-requests"
         const val CONNECTIONS = "/api/v1/mcp/connections"
     }
 }
 
 private fun HttpServletRequest.single(name: String): String? = getParameterValues(name)?.let {
     it.singleOrNull() ?: throw McpOAuthFailure("invalid_request")
+}
+
+private const val MAX_OAUTH_BODY_BYTES = 4096
+
+private fun HttpServletRequest.readOAuthBody(): ByteArray = try {
+    if (contentLengthLong > MAX_OAUTH_BODY_BYTES) throw McpOAuthFailure("invalid_request")
+    inputStream.readNBytes(MAX_OAUTH_BODY_BYTES + 1).also {
+        if (it.size > MAX_OAUTH_BODY_BYTES) throw McpOAuthFailure("invalid_request")
+    }
+} catch (_: IOException) {
+    throw McpOAuthFailure("invalid_request")
+}
+
+private fun HttpServletRequest.jsonStringField(mapper: ObjectMapper, name: String): String {
+    val body = try {
+        mapper.factory.createParser(readOAuthBody()).use { parser ->
+            parser.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+            mapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree<JsonNode>(parser)
+        }
+    } catch (_: IOException) {
+        throw McpOAuthFailure("invalid_request")
+    }
+    return body?.takeIf { it.isObject && it.size() == 1 }?.get(name)?.takeIf { it.isTextual }?.textValue()
+        ?: throw McpOAuthFailure("invalid_request")
+}
+
+private fun HttpServletResponse.noStoreHeaders() {
+    setHeader(HttpHeaders.CACHE_CONTROL, "no-store")
+    setHeader(HttpHeaders.PRAGMA, "no-cache")
+}
+
+private fun HttpServletResponse.writeOAuthPage(nonce: String, page: String) {
+    noStoreHeaders()
+    setHeader("Content-Security-Policy", McpOAuthPages.contentSecurityPolicy(nonce))
+    contentType = MediaType.TEXT_HTML_VALUE
+    characterEncoding = UTF_8.name()
+    writer.write(page)
+}
+
+// Write sensitive bodies directly so Spring MVC's debug converter logs cannot include their values.
+private fun HttpServletResponse.writeOAuthJson(mapper: ObjectMapper, value: Any) {
+    noStoreHeaders()
+    contentType = MediaType.APPLICATION_JSON_VALUE
+    characterEncoding = UTF_8.name()
+    writer.write(mapper.writeValueAsString(value))
 }
 
 private fun withQuery(base: String, vararg values: Pair<String, String>): URI = URI.create(

@@ -1,5 +1,6 @@
 package com.example.running.security
 
+import com.example.running.mcp.config.McpEndpoints
 import com.example.running.security.filter.AuthenticationFilter
 import com.example.running.security.service.CustomAccessDeniedHandler
 import com.example.running.security.service.JwtAuthenticationEntryPoint
@@ -44,8 +45,8 @@ class SecurityConfig(
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/garmin/authorization").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/garmin/connection").authenticated()
 
-                authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/mcp/authorization-requests", "/api/v1/mcp/connections").authenticated()
-                authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/mcp/authorization-requests").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET, McpEndpoints.APP_AUTHORIZATION_REQUESTS, "/api/v1/mcp/connections").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.POST, McpEndpoints.APP_AUTHORIZATION_REQUESTS, McpEndpoints.APP_PREVIEW_CODE).authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/mcp/connections/*").authenticated()
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/users").permitAll()

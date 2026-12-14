@@ -17,7 +17,8 @@ class RequestResponseWrapperFilter(
 ): OncePerRequestFilter() {
 
     override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        McpEndpoints.matches(request) || McpEndpoints.matchesOAuth(request)
+        McpEndpoints.matches(request) || McpEndpoints.matchesOAuth(request) ||
+            McpEndpoints.path(request) == McpEndpoints.APP_PREVIEW_CODE
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, filterChain: FilterChain) {
 

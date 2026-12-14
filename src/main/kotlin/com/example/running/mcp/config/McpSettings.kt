@@ -11,10 +11,14 @@ internal object McpEndpoints {
     const val OAUTH_METADATA = "/.well-known/oauth-authorization-server"
     const val OAUTH_AUTHORIZE = "/mcp/oauth/authorize"
     const val OAUTH_COMPLETE = "/mcp/oauth/complete"
+    const val OAUTH_OPEN = "/mcp/oauth/open"
+    const val OAUTH_POLL = "/mcp/oauth/poll"
     const val OAUTH_TOKEN = "/mcp/oauth/token"
     const val OAUTH_REVOKE = "/mcp/oauth/revoke"
+    const val APP_AUTHORIZATION_REQUESTS = "/api/v1/mcp/authorization-requests"
+    const val APP_PREVIEW_CODE = "$APP_AUTHORIZATION_REQUESTS/preview"
 
-    val oauthPaths = setOf(OAUTH_METADATA, OAUTH_AUTHORIZE, OAUTH_COMPLETE, OAUTH_TOKEN, OAUTH_REVOKE)
+    val oauthPaths = setOf(OAUTH_METADATA, OAUTH_AUTHORIZE, OAUTH_COMPLETE, OAUTH_OPEN, OAUTH_POLL, OAUTH_TOKEN, OAUTH_REVOKE)
 
     fun path(request: HttpServletRequest): String = request.requestURI.removePrefix(request.contextPath)
 

@@ -1,7 +1,12 @@
 package com.example.running.mcp.oauth
 
 import com.example.running.domain.common.enums.AuthorityType
+import com.example.running.domain.running.enums.RunningRecordSource
+import com.example.running.domain.running.enums.RunningRecordingMethod
 import com.example.running.domain.running.service.RunningAnalysisService
+import com.example.running.domain.running.service.dto.RunAnalysisFilter
+import com.example.running.domain.running.service.dto.RunSearchResult
+import com.example.running.domain.running.service.dto.RunSummary
 import com.example.running.domain.user.repository.UserRepository
 import com.example.running.domain.user.service.UserAgreementService
 import com.example.running.domain.user.service.dto.UserDto
@@ -14,10 +19,17 @@ import com.example.running.mcp.tools.RunningTools
 import com.example.running.security.service.TokenService
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import io.jsonwebtoken.Jwts
 import io.jsonwebtoken.security.Keys
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.Mockito
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -26,17 +38,22 @@ import org.springframework.context.annotation.Primary
 import org.springframework.security.core.token.Sha512DigestUtils
 import java.net.URI
 import java.net.URLEncoder
+import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets.UTF_8
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Base64
 import java.util.Date
+import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class McpAuthorizationHttpTest {
@@ -52,23 +69,35 @@ class McpAuthorizationHttpTest {
     }
 
     @Test
-    fun `a member can grant and revoke a connection through the public OAuth flow`() {
-        startOAuthServer().use { server ->
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `a member can grant and revoke a connection through the public OAuth flow`(output: CapturedOutput) {
+        assertEquals(HttpClient.Redirect.NEVER, mcpClient.followRedirects())
+        startOAuthServer(debugMvc = true).use { server ->
             val metadata = json.readTree(get(server, "/.well-known/oauth-authorization-server").body())
             assertEquals(ISSUER, metadata["issuer"].asText())
             assertEquals(listOf("S256"), metadata["code_challenge_methods_supported"].map { it.asText() })
 
             val appToken = appToken(server, MEMBER_A)
             val authorization = authorize(server, "alpha")
-            val preview = get(server, consentPath(authorization), appToken = appToken)
+            val waiting = poll(server, authorization)
+            assertEquals(204, waiting.statusCode(), waiting.body())
+            assertTrue(waiting.body().isEmpty())
+
+            val preview = previewCode(server, authorization.userCode, appToken)
             assertEquals(200, preview.statusCode(), preview.body())
-            assertEquals("Synthetic Alpha", json.readTree(preview.body())["clientName"].asText())
+            val consent = json.readTree(preview.body())
+            assertEquals("Synthetic Alpha", consent["clientName"].asText())
+            assertEquals(authorization.request, consent["request"].asText())
+            assertEquals(authorization.userCode, consent["userCode"].asText())
+            assertInstant(consent, "expiresAt", "2026-01-01T00:05:00Z")
+            assertApprovedSources(consent)
 
             val complete = approve(server, authorization, appToken, preview = false)
-            val callback = get(server, complete, cookie = authorization.cookie)
-            assertEquals(302, callback.statusCode(), callback.body())
-            val location = callback.location()
-            assertEquals("https://alpha.example.test/callback", location.toString().substringBefore("?"))
+            assertEquals(404, previewCode(server, authorization.userCode, appToken).statusCode())
+            val location = readyRedirect(poll(server, authorization))
+            assertEquals(CALLBACKS.getValue("alpha"), location.toString().substringBefore("?"))
+            assertEquals(404, poll(server, authorization).statusCode())
+            assertEquals(404, get(server, complete, cookie = authorization.cookie).statusCode())
             val result = query(location)
             assertEquals("client-state", result["state"])
             assertEquals(ISSUER, result["iss"])
@@ -78,23 +107,51 @@ class McpAuthorizationHttpTest {
             assertEquals("runs:read", tokens["scope"].asText())
             val access = tokens["access_token"].asText()
             assertEquals(4, json.readTree(useMcp(server, access).body())["result"]["tools"].size())
-            val attemptedSearch = postMcp(
-                server, """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_runs","arguments":{}}}""",
+            val analysis = server.getBean(RunningAnalysisService::class.java)
+            val filter = RunAnalysisFilter(LocalDate.parse("2026-02-01"), LocalDate.parse("2026-03-01"), ZoneId.of("Asia/Seoul"))
+            val syntheticRun = RunSummary(
+                40L, OffsetDateTime.parse("2026-02-14T08:00:00+09:00"), 10_000, 3_000, 300.0, null, null,
+                RunningRecordSource.GARMIN, RunningRecordingMethod.RECORDED, null,
+            )
+            Mockito.`when`(analysis.searchRuns(MEMBER_A, APPROVED_SOURCES, filter, 10, null))
+                .thenReturn(RunSearchResult(listOf(syntheticRun), null))
+            val search = postMcp(
+                server, """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_runs","arguments":{
+                    "from":"2026-02-01","toExclusive":"2026-03-01","timeZone":"Asia/Seoul","limit":10
+                }}}""",
                 "Bearer $access", protocolVersion = "2025-11-25",
             )
-            val toolError = json.readTree(attemptedSearch.body()).at("/result/content/0/text").asText()
-            assertEquals("INSUFFICIENT_SOURCE_SCOPE", json.readTree(toolError)["code"].asText())
-            Mockito.verifyNoInteractions(server.getBean(RunningAnalysisService::class.java))
+            assertEquals(200, search.statusCode(), search.body())
+            val searchResult = json.readTree(search.body()).path("result")
+            assertFalse(searchResult.path("isError").asBoolean(), search.body())
+            val returnedRun = searchResult.at("/structuredContent/runs").single()
+            assertEquals(40L, returnedRun["runId"].asLong())
+            assertEquals("GARMIN", returnedRun["source"].asText())
+            Mockito.verify(analysis).searchRuns(MEMBER_A, APPROVED_SOURCES, filter, 10, null)
             assertEquals(401, get(server, CONNECTIONS, appToken = access).statusCode())
 
-            val beta = connect(server, "beta", appToken)
+            val betaAuthorization = authorize(server, "beta")
+            assertEquals(204, poll(server, betaAuthorization).statusCode())
+            assertEquals(200, previewCode(server, betaAuthorization.userCode, appToken).statusCode())
+            approve(server, betaAuthorization, appToken, preview = false)
+            val betaLocation = readyRedirect(poll(server, betaAuthorization))
+            assertEquals(CALLBACKS.getValue("beta"), betaLocation.toString().substringBefore("?"))
+            val betaExchange = exchange(server, "beta", query(betaLocation).getValue("code"))
+            assertEquals(200, betaExchange.statusCode(), betaExchange.body())
+            val beta = json.readTree(betaExchange.body())
             val otherMember = appToken(server, MEMBER_B)
             val otherAlpha = connect(server, "alpha", otherMember)
 
             val listed = json.readTree(get(server, CONNECTIONS, appToken = appToken).body())
             assertEquals(listOf("alpha", "beta"), listed.map { it["clientId"].asText() })
-            assertEquals("alpha", json.readTree(get(server, CONNECTIONS, appToken = otherMember).body()).single()
-                ["clientId"].asText())
+            listed.forEach { connection ->
+                assertApprovedSources(connection)
+                assertInstant(connection, "connectedAt", "2026-01-01T00:00:00Z")
+                assertInstant(connection, "expiresAt", "2026-01-01T08:00:00Z")
+            }
+            val otherConnection = json.readTree(get(server, CONNECTIONS, appToken = otherMember).body()).single()
+            assertEquals("alpha", otherConnection["clientId"].asText())
+            assertApprovedSources(otherConnection)
             val revoke = send(mcpRequest(server, "$CONNECTIONS/alpha").bearer(appToken).DELETE())
             assertEquals(204, revoke.statusCode())
             assertEquals(401, useMcp(server, access).statusCode())
@@ -104,13 +161,21 @@ class McpAuthorizationHttpTest {
             assertEquals(200, useMcp(server, otherAlpha["access_token"].asText()).statusCode())
             assertEquals(200, refresh(server, "beta", beta["refresh_token"].asText()).statusCode())
             assertEquals(200, refresh(server, "alpha", otherAlpha["refresh_token"].asText()).statusCode())
+
+            val converterLog = output.all.lineSequence().filter { "Writing [" in it || "Read [" in it }.joinToString("\n")
+            assertTrue("Synthetic Alpha" in converterLog, "Expected MVC converter debug output for the connection list")
+            assertFalse(authorization.userCode in converterLog, "MVC converter logged the phone code")
+            assertFalse(authorization.request in converterLog, "MVC converter logged the browser request")
+            assertFalse(result.getValue("code") in converterLog, "MVC converter logged the OAuth authorization code")
+            assertFalse(access in converterLog, "MVC converter logged the access token")
+            assertFalse(tokens["refresh_token"].asText() in converterLog, "MVC converter logged the refresh token")
         }
     }
 
     @Test
     fun `authorization enforces registered redirects S256 resource browser and member binding`() {
         startOAuthServer().use { server ->
-            val wrongRedirect = requestAuthorization(server, "alpha", "https://alpha.example.test/callback/other")
+            val wrongRedirect = requestAuthorization(server, "alpha", "${CALLBACKS.getValue("alpha")}/other")
             assertEquals(400, wrongRedirect.statusCode())
             assertFalse(wrongRedirect.headers().firstValue("Location").isPresent)
             val wrongResource = requestAuthorization(server, "alpha", resource = "$ISSUER/other")
@@ -125,15 +190,21 @@ class McpAuthorizationHttpTest {
             assertEquals(404, decide(server, request, a, "approve").statusCode())
             assertEquals(200, get(server, consentPath(request), appToken = a).statusCode())
             assertEquals(404, get(server, consentPath(request), appToken = b).statusCode())
+            assertEquals(404, previewCode(server, request.userCode, b).statusCode())
             assertEquals(404, decide(server, request, b, "approve").statusCode())
             val continuation = approve(server, request, a, preview = false)
             assertEquals(404, get(server, continuation).statusCode())
             assertEquals(404, get(server, continuation.substringBefore("&proof="), cookie = request.cookie).statusCode())
             val otherBrowser = authorize(server, "alpha")
             assertEquals(404, get(server, continuation, cookie = otherBrowser.cookie).statusCode())
+            assertEquals(404, poll(server, request, cookie = null).statusCode())
+            assertEquals(404, poll(server, request, cookie = otherBrowser.cookie).statusCode())
+            assertEquals(403, poll(server, request, origin = null).statusCode())
+            assertEquals(403, poll(server, request, origin = "https://other.example.test").statusCode())
             val callback = get(server, continuation, cookie = request.cookie)
             val code = query(callback.location()).getValue("code")
             assertEquals(404, get(server, continuation, cookie = request.cookie).statusCode())
+            assertEquals(404, poll(server, request).statusCode())
             assertError("invalid_grant", exchange(server, "beta", code))
             assertError("invalid_grant", exchange(server, "alpha", code, verifier = "x".repeat(43)))
             assertError("invalid_target", exchange(server, "alpha", code, resource = "$ISSUER/other"))
@@ -153,6 +224,8 @@ class McpAuthorizationHttpTest {
             val request = authorize(server, "alpha")
             assertEquals(401, get(server, consentPath(request), appToken = tokens.refreshToken).statusCode())
             assertEquals(401, get(server, consentPath(request), appToken = tokenWithMissingAgreementClaim()).statusCode())
+            assertEquals(401, previewCode(server, request.userCode, tokens.refreshToken).statusCode())
+            assertEquals(401, previewCode(server, request.userCode, tokenWithMissingAgreementClaim()).statusCode())
 
             val terms = server.getBean(UserAgreementService::class.java)
             assertEquals(200, get(server, consentPath(request), appToken = tokens.accessToken).statusCode())
@@ -170,6 +243,90 @@ class McpAuthorizationHttpTest {
     }
 
     @Test
+    fun `browser polling completes a denial once without issuing a code`() {
+        startOAuthServer().use { server ->
+            val token = appToken(server, MEMBER_A)
+            val request = authorize(server, "beta")
+            assertEquals(200, previewCode(server, request.userCode, token).statusCode())
+            val complete = approve(server, request, token, preview = false, decision = "deny")
+
+            val redirect = readyRedirect(poll(server, request))
+            assertEquals(CALLBACKS.getValue("beta"), redirect.toString().substringBefore("?"))
+            assertEquals(mapOf("state" to "client-state", "iss" to ISSUER, "error" to "access_denied"), query(redirect))
+            assertEquals(404, poll(server, request).statusCode())
+            assertEquals(404, get(server, complete, cookie = request.cookie).statusCode())
+            assertTrue(json.readTree(get(server, CONNECTIONS, appToken = token).body()).isEmpty)
+        }
+    }
+
+    @Test
+    fun `QR carries only the phone code fragment and the mobile page opens the production app`() {
+        startOAuthServer().use { server ->
+            val response = requestAuthorization(server, "alpha")
+            val authorization = browserAuthorization(response)
+            val encoded = assertNotNull(Regex("src=\"data:image/png;base64,([A-Za-z0-9+/=]+)\"")
+                .find(response.body())).groupValues[1]
+            val image = Base64.getDecoder().decode(encoded).inputStream().use { assertNotNull(ImageIO.read(it)) }
+            val pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            val luminance = RGBLuminanceSource(image.width, image.height, pixels)
+            val content = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(luminance))).text
+            assertEquals("$ISSUER/mcp/oauth/open#${authorization.userCode}", content)
+            assertFalse(authorization.request in content)
+            assertTrue(">${authorization.userCode}<" in response.body())
+            assertFalse("숫자 코드 입력" in response.body())
+            assertFalse("설정 &gt; AI 서비스 연결" in response.body())
+            assertFalse("개발용 연결" in response.body())
+
+            val open = get(server, URI(content).rawPath)
+            assertEquals(200, open.statusCode(), open.body())
+            assertTrue(open.headers().firstValue("Content-Type").orElse("").startsWith("text/html"))
+            assertTrue(open.headers().firstValue("Cache-Control").orElse("").contains("no-store"))
+            assertTrue("window.location.hash.slice(1)" in open.body())
+            assertTrue("app://user/mcp-connection?code=" in open.body())
+            assertTrue("QR 코드를 다시 스캔하세요." in open.body())
+            assertFalse("runtaeho-dev://" in open.body())
+            assertFalse("설정 &gt; AI 서비스 연결" in open.body())
+            assertFalse(authorization.request in open.body())
+        }
+    }
+
+    @Test
+    fun `approval codes require an app token and an eight digit JSON string`() {
+        startOAuthServer().use { server ->
+            val request = authorize(server, "alpha")
+            val token = appToken(server, MEMBER_A)
+            assertEquals(401, previewCode(server, request.userCode).statusCode())
+            assertEquals(400, previewCode(server, 12345678, token).statusCode())
+            assertEquals(400, previewCode(server, "1234x678", token).statusCode())
+            assertEquals(400, previewCode(server, "1234567", token).statusCode())
+
+            val response = previewCode(server, request.userCode, token)
+            assertEquals(200, response.statusCode(), response.body())
+            val consent = json.readTree(response.body())
+            assertEquals(request.userCode, consent["userCode"].asText())
+            assertEquals(request.request, consent["request"].asText())
+        }
+    }
+
+    @Test
+    fun `five unrecognized approval codes limit only that app member until the window expires`() {
+        startOAuthServer().use { server ->
+            val a = appToken(server, MEMBER_A)
+            val b = appToken(server, MEMBER_B)
+            val request = authorize(server, "alpha")
+            val wrongCode = request.userCode.dropLast(1) + if (request.userCode.last() == '0') '1' else '0'
+            val rejected = List(5) { previewCode(server, wrongCode, a).statusCode() }
+            assertEquals(listOf(404, 404, 404, 404, 404), rejected)
+            assertEquals(429, previewCode(server, request.userCode, a).statusCode())
+            assertEquals(200, previewCode(server, request.userCode, b).statusCode())
+
+            server.getBean(OAuthTestClock::class.java).advance(301)
+            val freshRequest = authorize(server, "alpha")
+            assertEquals(200, previewCode(server, freshRequest.userCode, a).statusCode())
+        }
+    }
+
+    @Test
     fun `access expiry rotation replay withdrawal and OAuth revocation are enforced`() {
         startOAuthServer().use { server ->
             val a = appToken(server, MEMBER_A)
@@ -177,6 +334,8 @@ class McpAuthorizationHttpTest {
             val expiringRequest = authorize(server, "alpha")
             clock.advance(301)
             assertEquals(404, get(server, consentPath(expiringRequest), appToken = a).statusCode())
+            assertEquals(404, previewCode(server, expiringRequest.userCode, a).statusCode())
+            assertEquals(404, poll(server, expiringRequest).statusCode())
             val expiringCode = authorize(server, "alpha")
             val complete = approve(server, expiringCode, a)
             val code = query(get(server, complete, cookie = expiringCode.cookie).location()).getValue("code")
@@ -214,7 +373,11 @@ class McpAuthorizationHttpTest {
         }
     }
 
-    private fun startOAuthServer(localProfile: Boolean = true, oauthEnabled: Boolean = true): ServletWebServerApplicationContext =
+    private fun startOAuthServer(
+        localProfile: Boolean = true,
+        oauthEnabled: Boolean = true,
+        debugMvc: Boolean = false,
+    ): ServletWebServerApplicationContext =
         startMcpHttpServer(
             "spring.profiles.active=${if (localProfile) "mcp-local" else "synthetic"}",
             "runtaeho.mcp.enabled=true",
@@ -222,25 +385,33 @@ class McpAuthorizationHttpTest {
             "runtaeho.mcp.authorization-server=$ISSUER",
             "runtaeho.mcp.oauth.enabled=$oauthEnabled",
             "runtaeho.mcp.oauth.clients[alpha].name=Synthetic Alpha",
-            "runtaeho.mcp.oauth.clients[alpha].redirect-uri=https://alpha.example.test/callback",
+            "runtaeho.mcp.oauth.clients[alpha].redirect-uri=${CALLBACKS.getValue("alpha")}",
             "runtaeho.mcp.oauth.clients[beta].name=Synthetic Beta",
-            "runtaeho.mcp.oauth.clients[beta].redirect-uri=https://beta.example.test/callback",
+            "runtaeho.mcp.oauth.clients[beta].redirect-uri=${CALLBACKS.getValue("beta")}",
+            "logging.level.org.springframework.web.servlet.mvc.method.annotation=${if (debugMvc) "DEBUG" else "INFO"}",
             sources = arrayOf(OAuthTestBeans::class.java),
         )
 
-    private fun authorize(server: ServletWebServerApplicationContext, client: String): BrowserAuthorization {
-        val response = requestAuthorization(server, client)
-        assertEquals(302, response.statusCode(), response.body())
+    private fun authorize(server: ServletWebServerApplicationContext, client: String) =
+        browserAuthorization(requestAuthorization(server, client))
+
+    private fun browserAuthorization(response: HttpResponse<String>): BrowserAuthorization {
+        assertEquals(200, response.statusCode(), response.body())
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("text/html"))
+        assertTrue(response.headers().firstValue("Cache-Control").orElse("").contains("no-store"))
+        assertFalse(response.headers().firstValue("Location").isPresent)
+        val request = assertNotNull(Regex("data-request=\"([A-Za-z0-9_-]{43})\"").find(response.body())).groupValues[1]
+        val code = assertNotNull(Regex("data-code=\"([0-9]{8})\"").find(response.body())).groupValues[1]
         val cookie = response.headers().firstValue("Set-Cookie").orElseThrow()
         assertTrue(cookie.startsWith("__Host-runtaeho-mcp="))
-        assertTrue("Secure" in cookie && "HttpOnly" in cookie && "SameSite=Lax" in cookie)
-        return BrowserAuthorization(query(response.location()).getValue("request"), cookie.substringBefore(";"))
+        assertTrue("Secure" in cookie && "HttpOnly" in cookie && "SameSite=Lax" in cookie && "Path=/" in cookie)
+        return BrowserAuthorization(request, code, cookie.substringBefore(";"))
     }
 
     private fun requestAuthorization(
         server: ServletWebServerApplicationContext,
         client: String,
-        redirect: String = "https://$client.example.test/callback",
+        redirect: String = CALLBACKS.getValue(client),
         resource: String = RESOURCE,
         method: String = "S256",
     ) = get(server, "/mcp/oauth/authorize?" + encode(
@@ -283,6 +454,17 @@ class McpAuthorizationHttpTest {
         assertEquals(error, json.readTree(response.body())["error"].asText())
     }
 
+    private fun assertApprovedSources(view: JsonNode) {
+        val sources = view.path("sources")
+        assertTrue(sources.isArray, view.toString())
+        assertEquals(APPROVED_SOURCES.map { it.name }.sorted(), sources.map { it.asText() }.sorted())
+    }
+
+    private fun assertInstant(view: JsonNode, field: String, expected: String) {
+        val value = assertNotNull(view.path(field).textValue(), "$field must be an ISO instant string")
+        assertEquals(Instant.parse(expected), Instant.parse(value), field)
+    }
+
     private fun tokenWithMissingAgreementClaim(): String {
         val key = Keys.hmacShaKeyFor(Base64.getEncoder().encode(Sha512DigestUtils.sha(APP_SECRET)))
         return Jwts.builder().id(MEMBER_A.toString()).subject("Synthetic A")
@@ -295,6 +477,37 @@ class McpAuthorizationHttpTest {
             .generateTokens(member, "Synthetic", true, AuthorityType.USER).accessToken
 
     private fun consentPath(authorization: BrowserAuthorization) = "$CONSENT?request=${authorization.request}"
+
+    private fun previewCode(server: ServletWebServerApplicationContext, code: Any, appToken: String? = null) =
+        postJson(server, "$CONSENT/preview", mapOf("code" to code), appToken = appToken)
+
+    private fun poll(
+        server: ServletWebServerApplicationContext,
+        authorization: BrowserAuthorization,
+        cookie: String? = authorization.cookie,
+        origin: String? = ISSUER,
+    ) = postJson(server, "/mcp/oauth/poll", mapOf("request" to authorization.request), cookie = cookie, origin = origin)
+
+    private fun readyRedirect(response: HttpResponse<String>): URI {
+        assertEquals(200, response.statusCode(), response.body())
+        assertTrue(response.headers().firstValue("Cache-Control").orElse("").contains("no-store"))
+        assertFalse(response.headers().firstValue("Location").isPresent)
+        return URI(json.readTree(response.body())["redirectUrl"].asText())
+    }
+
+    private fun postJson(
+        server: ServletWebServerApplicationContext,
+        path: String,
+        body: Map<String, Any>,
+        appToken: String? = null,
+        cookie: String? = null,
+        origin: String? = null,
+    ) = send(mcpRequest(server, path).apply {
+        if (appToken != null) bearer(appToken)
+        if (cookie != null) header("Cookie", cookie)
+        if (origin != null) header("Origin", origin)
+    }.header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))))
 
     private fun decide(
         server: ServletWebServerApplicationContext,
@@ -317,7 +530,7 @@ class McpAuthorizationHttpTest {
             "resource" to resource,
             "client_id" to client,
             "code" to code,
-            "redirect_uri" to "https://$client.example.test/callback",
+            "redirect_uri" to CALLBACKS.getValue(client),
             "code_verifier" to verifier,
         )
 
@@ -352,7 +565,7 @@ class McpAuthorizationHttpTest {
     private fun encode(vararg values: Pair<String, String>) =
         values.joinToString("&") { (key, value) -> "${URLEncoder.encode(key, UTF_8)}=${URLEncoder.encode(value, UTF_8)}" }
 
-    private data class BrowserAuthorization(val request: String, val cookie: String)
+    private data class BrowserAuthorization(val request: String, val userCode: String, val cookie: String)
 
     @Configuration(proxyBeanMethods = false)
     @Import(McpOAuthConfig::class, LocalMcpOAuthConfig::class, McpOAuthController::class, McpConsentController::class, RunningTools::class)
@@ -402,6 +615,14 @@ class McpAuthorizationHttpTest {
         const val APP_SECRET = "synthetic-mcp-test-signing-key"
         const val MEMBER_A = 71L
         const val MEMBER_B = 72L
+        val CALLBACKS = mapOf(
+            "alpha" to "https://chatgpt.com/connector_platform_oauth_redirect",
+            "beta" to "https://claude.ai/api/mcp/auth_callback",
+        )
+        val APPROVED_SOURCES = setOf(
+            RunningRecordSource.LIVE, RunningRecordSource.HEALTH, RunningRecordSource.GARMIN,
+            RunningRecordSource.APPLE_WATCH, RunningRecordSource.WEAR_OS,
+        )
         // RFC 7636, Appendix B.
         const val VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
         const val CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"

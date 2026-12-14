@@ -1,5 +1,7 @@
 package com.example.running.mcp.oauth
 
+import com.example.running.domain.running.enums.RunningRecordSource
+import com.example.running.domain.running.service.RunningAnalysisService.Companion.supportedSources
 import com.example.running.domain.user.repository.UserRepository
 import com.example.running.domain.user.service.UserAgreementService
 import com.example.running.mcp.config.McpSettings
@@ -39,6 +41,7 @@ internal class McpOAuthService(
 
     private val lock = Any()
     private val requests = mutableMapOf<String, PendingRequest>()
+    private val codeAttempts = mutableMapOf<Long, CodeAttempts>()
     private val codes = mutableMapOf<String, Code>()
     private val connections = mutableMapOf<ConnectionKey, Connection>()
 
@@ -59,23 +62,60 @@ internal class McpOAuthService(
         ) throw McpOAuthFailure("invalid_request")
         val browser = browserCookie?.takeIf(opaque::matches) ?: randomValue()
         val request = randomValue()
-        synchronized(lock) {
+        val userCode = synchronized(lock) {
             purgeExpired()
             requireCapacity(requests.size)
-            requests[digest(request)] = PendingRequest(clientId, challenge, state, digest(browser), now().plusSeconds(REQUEST_SECONDS))
+            var candidate: String
+            do {
+                candidate = random.nextInt(100_000_000).toString().padStart(8, '0')
+            } while (requests.values.any { it.userCode == candidate })
+            requests[digest(request)] = PendingRequest(
+                request, candidate, clientId, challenge, state, digest(browser), now().plusSeconds(REQUEST_SECONDS),
+            )
+            candidate
         }
-        return BrowserRequest(request, browser)
+        return BrowserRequest(request, browser, userCode)
     }
 
     fun preview(request: String, memberId: Long): ConsentPreview {
         requireEligible(memberId)
         return synchronized(lock) {
-            val pending = pending(request)
-            if (pending.decision != null || (pending.memberId != null && pending.memberId != memberId)) {
-                throw unknownRequest()
+            preview(pending(request), memberId)
+        }
+    }
+
+    fun previewCode(code: String, memberId: Long): ConsentPreview {
+        recordCodeAttempt(memberId)
+        if (!userCodePattern.matches(code)) throw McpOAuthFailure("invalid_request")
+        requireEligible(memberId)
+        return synchronized(lock) {
+            purgeExpired()
+            val pending = requests.values.firstOrNull { it.userCode == code } ?: throw unknownRequest()
+            preview(pending, memberId)
+        }
+    }
+
+    private fun preview(pending: PendingRequest, memberId: Long): ConsentPreview {
+        if (pending.decision != null || (pending.memberId != null && pending.memberId != memberId)) {
+            throw unknownRequest()
+        }
+        pending.memberId = memberId
+        return ConsentPreview(
+            pending.request, pending.userCode, pending.clientId, client(pending.clientId).name,
+            resource, RUNS_READ, supportedSources, pending.expiresAt,
+        )
+    }
+
+    private fun recordCodeAttempt(memberId: Long) {
+        synchronized(lock) {
+            val now = now()
+            codeAttempts.values.removeIf { !now.isBefore(it.expiresAt) }
+            val attempts = codeAttempts[memberId] ?: run {
+                if (codeAttempts.size >= MAX_ENTRIES) throw tooManyCodeAttempts()
+                CodeAttempts(now.plusSeconds(REQUEST_SECONDS)).also { codeAttempts[memberId] = it }
             }
-            pending.memberId = memberId
-            ConsentPreview(pending.clientId, client(pending.clientId).name, resource, RUNS_READ, pending.expiresAt)
+            if (attempts.count >= MAX_CODE_ATTEMPTS) throw tooManyCodeAttempts()
+            attempts.count++
         }
     }
 
@@ -92,21 +132,36 @@ internal class McpOAuthService(
     }
 
     fun complete(request: String, browser: String?, proof: String?): Callback = synchronized(lock) {
-        val pending = pending(request)
-        if (browser == null || !opaque.matches(browser) || digest(browser) != pending.browserDigest) throw unknownRequest()
+        val pending = browserPending(request, browser)
         val decision = pending.decision ?: throw unknownRequest()
         if (proof == null || !opaque.matches(proof) || digest(proof) != decision.proofDigest) throw unknownRequest()
+        consumeDecision(pending, decision)
+    }
+
+    fun completeIfReady(request: String, browser: String?): Callback? = synchronized(lock) {
+        val pending = browserPending(request, browser)
+        val decision = pending.decision ?: return@synchronized null
+        consumeDecision(pending, decision)
+    }
+
+    private fun browserPending(request: String, browser: String?): PendingRequest {
+        val pending = pending(request)
+        if (browser == null || !opaque.matches(browser) || digest(browser) != pending.browserDigest) throw unknownRequest()
+        return pending
+    }
+
+    private fun consumeDecision(pending: PendingRequest, decision: Decision): Callback {
+        val requestDigest = digest(pending.request)
         val key = ConnectionKey(requireNotNull(pending.memberId), pending.clientId)
         if (!decision.approved) {
-            requests.remove(digest(request))
-            return@synchronized Callback(pending.clientId, pending.state, null)
+            requests.remove(requestDigest)
+            return Callback(pending.clientId, pending.state, null)
         }
-        purgeExpired()
         requireCapacity(codes.size)
         val value = randomValue()
         codes[digest(value)] = Code(key, pending.challenge, now().plusSeconds(CODE_SECONDS))
-        requests.remove(digest(request))
-        Callback(pending.clientId, pending.state, value)
+        requests.remove(requestDigest)
+        return Callback(pending.clientId, pending.state, value)
     }
 
     fun exchange(clientId: String, code: String?, redirect: String?, verifier: String?): Map<String, Any> {
@@ -165,7 +220,10 @@ internal class McpOAuthService(
             connections.entries.filter { it.key.memberId == memberId }
                 .sortedBy { it.key.clientId }
                 .map { (key, connection) ->
-                    ConnectionView(key.clientId, client(key.clientId).name, RUNS_READ, connection.connectedAt, connection.expiresAt)
+                    ConnectionView(
+                        key.clientId, client(key.clientId).name, RUNS_READ,
+                        supportedSources, connection.connectedAt, connection.expiresAt,
+                    )
                 }
         }
     }
@@ -203,8 +261,7 @@ internal class McpOAuthService(
                 disconnect(key)
                 return@synchronized McpAuthorization.InvalidToken
             }
-            // The local authorization flow is verifiable without enabling external provision of exercise records.
-            McpAuthorization.Granted(McpAccess(key.memberId, emptySet()))
+            McpAuthorization.Granted(McpAccess(key.memberId, supportedSources))
         }
     }
 
@@ -270,6 +327,8 @@ internal class McpOAuthService(
     }
 
     private class PendingRequest(
+        val request: String,
+        val userCode: String,
         val clientId: String,
         val challenge: String,
         val state: String,
@@ -278,6 +337,8 @@ internal class McpOAuthService(
         var memberId: Long? = null,
         var decision: Decision? = null,
     )
+
+    private class CodeAttempts(val expiresAt: Instant, var count: Int = 0)
 
     private class Decision(val approved: Boolean, val proofDigest: String)
 
@@ -302,14 +363,17 @@ internal class McpOAuthService(
         const val CONNECTION_SECONDS = 8 * 3600L
         const val MAX_ENTRIES = 256
         const val MAX_ROTATIONS = 128
+        const val MAX_CODE_ATTEMPTS = 5
 
         val opaque = Regex("[A-Za-z0-9_-]{43}")
+        val userCodePattern = Regex("[0-9]{8}")
         val verifierPattern = Regex("[A-Za-z0-9_.~-]{43,128}")
         val encoder = Base64.getUrlEncoder().withoutPadding()
         val random = SecureRandom()
 
         fun unknownRequest() = McpOAuthFailure("invalid_request", HttpStatus.NOT_FOUND)
         fun invalidGrant() = McpOAuthFailure("invalid_grant")
+        fun tooManyCodeAttempts() = McpOAuthFailure("slow_down", HttpStatus.TOO_MANY_REQUESTS)
 
         fun randomValue(): String = encoder.encodeToString(ByteArray(32).also(random::nextBytes))
 
@@ -318,14 +382,17 @@ internal class McpOAuthService(
     }
 }
 
-internal class BrowserRequest(val request: String, val browser: String)
+internal class BrowserRequest(val request: String, val browser: String, val userCode: String)
 internal class Callback(val clientId: String, val state: String, val code: String?)
 
-internal data class ConsentPreview(
+internal class ConsentPreview(
+    val request: String,
+    val userCode: String,
     val clientId: String,
     val clientName: String,
     val resource: String,
     val scope: String,
+    val sources: Set<RunningRecordSource>,
     val expiresAt: Instant,
 )
 
@@ -333,6 +400,7 @@ internal data class ConnectionView(
     val clientId: String,
     val clientName: String,
     val scope: String,
+    val sources: Set<RunningRecordSource>,
     val connectedAt: Instant,
     val expiresAt: Instant,
 )
