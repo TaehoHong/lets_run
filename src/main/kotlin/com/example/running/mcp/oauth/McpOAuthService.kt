@@ -62,19 +62,20 @@ internal class McpOAuthService(
         ) throw McpOAuthFailure("invalid_request")
         val browser = browserCookie?.takeIf(opaque::matches) ?: randomValue()
         val request = randomValue()
-        val userCode = synchronized(lock) {
+        val installId = randomValue()
+        return synchronized(lock) {
             purgeExpired()
             requireCapacity(requests.size)
             var candidate: String
             do {
                 candidate = random.nextInt(100_000_000).toString().padStart(8, '0')
             } while (requests.values.any { it.userCode == candidate })
+            val expiresAt = now().plusSeconds(REQUEST_SECONDS)
             requests[digest(request)] = PendingRequest(
-                request, candidate, clientId, challenge, state, digest(browser), now().plusSeconds(REQUEST_SECONDS),
+                request, candidate, clientId, challenge, state, digest(browser), expiresAt, digest(installId),
             )
-            candidate
+            BrowserRequest(request, browser, candidate, installId, expiresAt)
         }
-        return BrowserRequest(request, browser, userCode)
     }
 
     fun preview(request: String, memberId: Long): ConsentPreview {
@@ -95,11 +96,24 @@ internal class McpOAuthService(
         }
     }
 
+    fun resumeInstall(installId: String, memberId: Long): String {
+        if (!opaque.matches(installId)) throw McpOAuthFailure("invalid_request")
+        requireEligible(memberId)
+        val hash = digest(installId)
+        return synchronized(lock) {
+            purgeExpired()
+            val pending = requests.values.firstOrNull { it.installDigest == hash } ?: throw unknownRequest()
+            // Claim the request for this member. The normal QR screen still previews and asks for consent.
+            preview(pending, memberId).userCode
+        }
+    }
+
     private fun preview(pending: PendingRequest, memberId: Long): ConsentPreview {
         if (pending.decision != null || (pending.memberId != null && pending.memberId != memberId)) {
             throw unknownRequest()
         }
         pending.memberId = memberId
+        pending.installDigest = null
         return ConsentPreview(
             pending.request, pending.userCode, pending.clientId, client(pending.clientId).name,
             resource, RUNS_READ, supportedSources, pending.expiresAt,
@@ -334,6 +348,7 @@ internal class McpOAuthService(
         val state: String,
         val browserDigest: String,
         val expiresAt: Instant,
+        var installDigest: String?,
         var memberId: Long? = null,
         var decision: Decision? = null,
     )
@@ -382,7 +397,13 @@ internal class McpOAuthService(
     }
 }
 
-internal class BrowserRequest(val request: String, val browser: String, val userCode: String)
+internal class BrowserRequest(
+    val request: String,
+    val browser: String,
+    val userCode: String,
+    val installId: String,
+    val expiresAt: Instant,
+)
 internal class Callback(val clientId: String, val state: String, val code: String?)
 
 internal class ConsentPreview(

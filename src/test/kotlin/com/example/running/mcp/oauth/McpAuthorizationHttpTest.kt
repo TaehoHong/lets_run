@@ -259,18 +259,27 @@ class McpAuthorizationHttpTest {
         }
     }
 
+    private fun qrUrl(response: HttpResponse<String>): String {
+        val encoded = assertNotNull(Regex("src=\"data:image/png;base64,([A-Za-z0-9+/=]+)\"")
+            .find(response.body())).groupValues[1]
+        val image = Base64.getDecoder().decode(encoded).inputStream().use { assertNotNull(ImageIO.read(it)) }
+        val pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+        val luminance = RGBLuminanceSource(image.width, image.height, pixels)
+        return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(luminance))).text
+    }
+
     @Test
-    fun `QR carries only the phone code fragment and the mobile page opens the production app`() {
+    fun `QR keeps handoff fields in the fragment and offers both stores`() {
         startOAuthServer().use { server ->
             val response = requestAuthorization(server, "alpha")
             val authorization = browserAuthorization(response)
-            val encoded = assertNotNull(Regex("src=\"data:image/png;base64,([A-Za-z0-9+/=]+)\"")
-                .find(response.body())).groupValues[1]
-            val image = Base64.getDecoder().decode(encoded).inputStream().use { assertNotNull(ImageIO.read(it)) }
-            val pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
-            val luminance = RGBLuminanceSource(image.width, image.height, pixels)
-            val content = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(luminance))).text
-            assertEquals("$ISSUER/mcp/oauth/open#${authorization.userCode}", content)
+            val content = qrUrl(response)
+            assertEquals("$ISSUER/mcp/oauth/open", content.substringBefore('#'))
+            val parts = URI(content).fragment.split('.')
+            assertEquals(3, parts.size)
+            assertEquals(authorization.userCode, parts[0])
+            assertTrue(parts[1].matches(Regex("[A-Za-z0-9_-]{43}")))
+            assertEquals(server.getBean(OAuthTestClock::class.java).instant().plusSeconds(300).toEpochMilli(), parts[2].toLong())
             assertFalse(authorization.request in content)
             assertTrue(">${authorization.userCode}<" in response.body())
             assertFalse("숫자 코드 입력" in response.body())
@@ -283,10 +292,52 @@ class McpAuthorizationHttpTest {
             assertTrue(open.headers().firstValue("Cache-Control").orElse("").contains("no-store"))
             assertTrue("window.location.hash.slice(1)" in open.body())
             assertTrue("app://user/mcp-connection?code=" in open.body())
+            assertTrue("https://play.google.com/store/apps/details?id=com.runtaeho.runtaeho" in open.body())
+            assertTrue("https://apps.apple.com/app/runtaeho/id6755414468" in open.body())
+            assertFalse(parts[1] in open.body())
             assertTrue("QR 코드를 다시 스캔하세요." in open.body())
             assertFalse("runtaeho-dev://" in open.body())
             assertFalse("설정 &gt; AI 서비스 연결" in open.body())
             assertFalse(authorization.request in open.body())
+        }
+    }
+
+    @Test
+    fun `a Play install can resume once with an eligible app session but still needs approval`() {
+        startOAuthServer().use { server ->
+            val a = appToken(server, MEMBER_A)
+            val b = appToken(server, MEMBER_B)
+            val page = requestAuthorization(server, "alpha")
+            val auth = browserAuthorization(page)
+            val id = URI(qrUrl(page)).fragment.split('.')[1]
+            fun resume(value: String, token: String? = a) =
+                postJson(server, "$CONSENT/preview", mapOf("installId" to value), appToken = token)
+
+            assertEquals(401, resume(id, null).statusCode())
+            assertEquals(401, resume(id, tokenWithMissingAgreementClaim()).statusCode())
+            assertEquals(400, resume(auth.userCode).statusCode())
+            assertEquals(400, postJson(server, "$CONSENT/preview", mapOf("code" to auth.userCode, "installId" to id), a).statusCode())
+            assertEquals(404, resume(auth.request).statusCode())
+            val resumed = resume(id)
+            assertEquals(200, resumed.statusCode())
+            assertTrue(resumed.headers().firstValue("Cache-Control").orElse("").contains("no-store"))
+            assertEquals(json.valueToTree<JsonNode>(mapOf("userCode" to auth.userCode)), json.readTree(resumed.body()))
+            assertEquals(404, resume(id).statusCode())
+            assertEquals(404, previewCode(server, auth.userCode, b).statusCode())
+            assertEquals(200, previewCode(server, auth.userCode, a).statusCode())
+            assertEquals(204, poll(server, auth).statusCode())
+            approve(server, auth, a, preview = false)
+            assertEquals(200, poll(server, auth).statusCode())
+
+            val opened = requestAuthorization(server, "beta")
+            val scanned = browserAuthorization(opened)
+            assertEquals(200, previewCode(server, scanned.userCode, a).statusCode())
+            assertEquals(404, resume(URI(qrUrl(opened)).fragment.split('.')[1]).statusCode())
+
+            val later = requestAuthorization(server, "beta")
+            val stale = URI(qrUrl(later)).fragment.split('.')[1]
+            server.getBean(OAuthTestClock::class.java).advance(300)
+            assertEquals(404, resume(stale).statusCode())
         }
     }
 

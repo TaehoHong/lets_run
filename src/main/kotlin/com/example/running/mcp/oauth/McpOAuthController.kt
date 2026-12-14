@@ -75,7 +75,7 @@ internal class McpOAuthController(private val oauth: McpOAuthService, private va
             val cookie = ResponseCookie.from(BROWSER_COOKIE, handoff.browser)
                 .httpOnly(true).secure(true).sameSite("Lax").path("/").maxAge(REQUEST_SECONDS).build()
             val nonce = McpOAuthPages.nonce()
-            val page = McpOAuthPages.authorize(oauth.issuer, client.name, handoff.request, handoff.userCode, nonce)
+            val page = McpOAuthPages.authorize(oauth.issuer, client.name, handoff, nonce)
             response.setHeader(HttpHeaders.SET_COOKIE, cookie.toString())
             response.writeOAuthPage(nonce, page)
         } catch (failure: McpOAuthFailure) {
@@ -96,7 +96,7 @@ internal class McpOAuthController(private val oauth: McpOAuthService, private va
         if (Collections.list(request.getHeaders(HttpHeaders.ORIGIN)).singleOrNull() != browserOrigin) {
             throw McpOAuthFailure("invalid_request", HttpStatus.FORBIDDEN)
         }
-        val id = request.jsonStringField(mapper, "request")
+        val id = request.singleJsonField(mapper).get("request")?.textValue() ?: throw McpOAuthFailure("invalid_request")
         val callback = oauth.completeIfReady(id, request.browserCookie())
         if (callback == null) {
             response.noStoreHeaders()
@@ -202,8 +202,13 @@ internal class McpConsentController(
 
     @PostMapping(McpEndpoints.APP_PREVIEW_CODE, consumes = [MediaType.APPLICATION_JSON_VALUE])
     fun previewCode(request: HttpServletRequest, response: HttpServletResponse) = withAppMember(request) { member ->
-        val code = request.jsonStringField(mapper, "code")
-        response.writeOAuthJson(mapper, oauth.previewCode(code, member))
+        val body = request.singleJsonField(mapper)
+        val result = when {
+            body.has("code") -> oauth.previewCode(body.get("code").textValue(), member)
+            body.has("installId") -> mapOf("userCode" to oauth.resumeInstall(body.get("installId").textValue(), member))
+            else -> throw McpOAuthFailure("invalid_request")
+        }
+        response.writeOAuthJson(mapper, result)
     }
 
     @PostMapping(McpEndpoints.APP_AUTHORIZATION_REQUESTS, consumes = [MediaType.APPLICATION_JSON_VALUE])
@@ -263,7 +268,7 @@ private fun HttpServletRequest.readOAuthBody(): ByteArray = try {
     throw McpOAuthFailure("invalid_request")
 }
 
-private fun HttpServletRequest.jsonStringField(mapper: ObjectMapper, name: String): String {
+private fun HttpServletRequest.singleJsonField(mapper: ObjectMapper): JsonNode {
     val body = try {
         mapper.factory.createParser(readOAuthBody()).use { parser ->
             parser.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
@@ -272,7 +277,7 @@ private fun HttpServletRequest.jsonStringField(mapper: ObjectMapper, name: Strin
     } catch (_: IOException) {
         throw McpOAuthFailure("invalid_request")
     }
-    return body?.takeIf { it.isObject && it.size() == 1 }?.get(name)?.takeIf { it.isTextual }?.textValue()
+    return body?.takeIf { it.isObject && it.size() == 1 && it.elements().next().isTextual }
         ?: throw McpOAuthFailure("invalid_request")
 }
 

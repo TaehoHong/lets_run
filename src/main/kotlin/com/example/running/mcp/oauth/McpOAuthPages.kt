@@ -18,11 +18,12 @@ internal object McpOAuthPages {
         "default-src 'none'; script-src 'nonce-$nonce'; style-src 'nonce-$nonce'; img-src data:; " +
             "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
-    fun authorize(issuer: String, clientName: String, request: String, code: String, nonce: String): String {
+    fun authorize(issuer: String, clientName: String, handoff: BrowserRequest, nonce: String): String {
+        val code = handoff.userCode
         require(code.matches(Regex("[0-9]{8}")))
         val name = HtmlUtils.htmlEscape(clientName)
-        val requestId = HtmlUtils.htmlEscape(request)
-        val qr = qrPng("$issuer/mcp/oauth/open#$code")
+        val requestId = HtmlUtils.htmlEscape(handoff.request)
+        val qr = qrPng("$issuer/mcp/oauth/open#$code.${handoff.installId}.${handoff.expiresAt.toEpochMilli()}")
         return page(
             "휴대폰에서 연결 승인",
             nonce,
@@ -36,7 +37,7 @@ internal object McpOAuthPages {
               <div class="methods">
                 <section class="method" aria-labelledby="scan-heading">
                   <h2 id="scan-heading">QR 코드 스캔</h2>
-                  <p>휴대폰 카메라로 스캔한 뒤 앱을 여세요.</p>
+                  <p>휴대폰 카메라로 스캔하세요. 앱이 없으면 스토어로 이동합니다.</p>
                   <img class="qr" src="data:image/png;base64,$qr" width="216" height="216" alt="휴대폰으로 스캔하는 연결 QR 코드">
                 </section>
                 <section class="method" aria-labelledby="code-heading">
@@ -64,9 +65,12 @@ internal object McpOAuthPages {
             <h1>앱에서 연결을 승인하세요</h1>
           </header>
           <div id="app-connection" hidden>
-            <p class="intro">달려라 태호군 앱에서 연결 요청을 확인하세요.</p>
             <a class="button" id="open-app">달려라 태호군 앱 열기</a>
-            <p>앱이 열리지 않으면 QR 코드를 다시 스캔하세요.</p>
+            <p>설치 후 연결 화면이 뜨지 않으면 여기로 돌아와 앱을 여세요.</p>
+            <div class="stores">
+              <a id="play" href="https://play.google.com/store/apps/details?id=com.runtaeho.runtaeho">Google Play</a>
+              <a id="apple" href="https://apps.apple.com/app/runtaeho/id6755414468">App Store</a>
+            </div>
           </div>
           <p class="status error" id="invalid-code" role="status" hidden>연결 코드를 확인할 수 없습니다. PC에서 QR 코드를 다시 스캔하세요.</p>
           <noscript><p class="status">브라우저에서 JavaScript를 켠 뒤 QR 코드를 다시 스캔하세요.</p></noscript>
@@ -172,12 +176,61 @@ internal object McpOAuthPages {
     """.trimIndent()
 
     private val openScript = """
-        const code = window.location.hash.slice(1);
-        if (code.length === 8 && /^[0-9]{8}$/.test(code)) {
-          document.getElementById('open-app').href = 'app://user/mcp-connection?code=' + code;
-          document.getElementById('app-connection').hidden = false;
+        const match = /^([0-9]{8})(?:\.([A-Za-z0-9_-]{43})\.([0-9]{13}))?$/.exec(window.location.hash.slice(1));
+        const error = document.getElementById('invalid-code');
+        if (!match) {
+          error.hidden = false;
         } else {
-          document.getElementById('invalid-code').hidden = false;
+          const [, code, installId, deadline] = match;
+          const panel = document.getElementById('app-connection');
+          const open = document.getElementById('open-app');
+          const play = document.getElementById('play');
+          const apple = document.getElementById('apple');
+          const android = /Android/i.test(navigator.userAgent);
+          const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          const store = android ? play : ios ? apple : null;
+          const expires = deadline ? Number(deadline) : Date.now() + $REQUEST_SECONDS * 1000;
+          const remaining = Math.min(expires - Date.now(), $REQUEST_SECONDS * 1000);
+          if (installId) play.href += '&referrer=' + encodeURIComponent('mcp_install=' + installId);
+          play.hidden = ios;
+          apple.hidden = android;
+          open.href = android
+            ? 'intent://user/mcp-connection?code=' + code + '#Intent;scheme=app;package=com.runtaeho.runtaeho;' +
+              'S.browser_fallback_url=' + encodeURIComponent(play.href) + ';end'
+            : 'app://user/mcp-connection?code=' + code;
+          let fallback;
+          function cancel() { clearTimeout(fallback); }
+          function expire() {
+            cancel();
+            panel.hidden = true;
+            error.textContent = '연결 시간이 만료됐어요. PC에서 새 QR 코드를 스캔하세요.';
+            error.hidden = false;
+          }
+          function launch() {
+            if (document.hidden || history.state?.attempted || !store || panel.hidden) return;
+            // Keep this entry usable when the user comes back from the store.
+            history.replaceState({ attempted: true }, '');
+            fallback = setTimeout(() => {
+              if (!document.hidden && Date.now() < expires) location.assign(store.href);
+            }, 1500);
+            location.href = open.href;
+          }
+          if (remaining <= 0) {
+            expire();
+          } else {
+            panel.hidden = false;
+            setTimeout(expire, remaining);
+            panel.addEventListener('click', cancel);
+            window.addEventListener('pagehide', cancel);
+            window.addEventListener('pageshow', () => { if (Date.now() >= expires) expire(); });
+            document.addEventListener('visibilitychange', () => {
+              if (document.hidden) cancel();
+              else if (Date.now() >= expires) expire();
+              else launch();
+            });
+            launch();
+          }
         }
     """.trimIndent()
 
@@ -208,6 +261,8 @@ internal object McpOAuthPages {
           margin: 20px 0; border-radius: 8px; background: #59ec3a; color: #202020;
           font-weight: 750; text-decoration: none; text-align: center; }
         .button:hover { background: #45da31; }
+        .stores { display: flex; justify-content: center; gap: 16px; margin-top: 12px; }
+        .stores a { color: #116b37; padding: 12px; font-weight: 650; }
         .button:focus-visible { outline: 2px solid #116b37; outline-offset: 3px; }
         .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden;
           clip-path: inset(50%); white-space: nowrap; }
