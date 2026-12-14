@@ -169,11 +169,6 @@ class RunningAnalysisService(
         invalidUnless(filter.from.year in 1000..9999 && filter.toExclusive.year in 1000..9999)
         invalidUnless(filter.from.atStartOfDay(filter.timeZone).withZoneSameInstant(ZoneOffset.UTC).year in 1000..9999)
         invalidUnless(filter.toExclusive.atStartOfDay(filter.timeZone).withZoneSameInstant(ZoneOffset.UTC).year in 1000..9999)
-        invalidUnless(validRange(filter.minDistanceMeters, filter.maxDistanceMeters) { it >= 0 })
-        invalidUnless(validRange(filter.minPaceSecPerKm, filter.maxPaceSecPerKm) { it in 0.0..MAX_PACE })
-        invalidUnless(validRange(filter.minHeartRateBpm, filter.maxHeartRateBpm) { it in 1..255 })
-        invalidUnless(filter.sources?.isNotEmpty() != false && filter.recordingMethods?.isNotEmpty() != false)
-        invalidUnless(filter.shoeId == null || filter.shoeId > 0)
     }
 
     private fun RunAnalysisRow.summary() = RunSummary(
@@ -216,9 +211,6 @@ class RunningAnalysisService(
         if (!valid) throw RunAnalysisException(INVALID_ARGUMENT)
     }
 
-    private fun <T : Comparable<T>> validRange(min: T?, max: T?, valid: (T) -> Boolean): Boolean =
-        (min == null || valid(min)) && (max == null || valid(max)) && (min == null || max == null || min <= max)
-
     companion object {
         val supportedSources: Set<RunningRecordSource> get() = analysisSources
 
@@ -231,7 +223,6 @@ class RunningAnalysisService(
         private const val MAX_MATCHES = 10_000
         private const val MAX_SEGMENTS = 10_000
         private const val MAX_SPLITS = 500
-        private val MAX_PACE = Long.MAX_VALUE.toDouble() * METERS_PER_KILOMETER
         private val IANA_ZONES = ZoneId.getAvailableZoneIds()
     }
 }

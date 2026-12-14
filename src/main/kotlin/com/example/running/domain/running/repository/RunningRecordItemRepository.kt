@@ -35,7 +35,7 @@ class RunningRecordItemQueryRepository(
         runId: Long,
         limit: Int,
     ): List<RunAnalysisItem> {
-        if (sources.intersect(analysisSources).isEmpty()) return emptyList()
+        if (sources.none { it in analysisSources }) return emptyList()
         return queryFactory.select(Projections.constructor(
             RunAnalysisItem::class.java, runningRecordItem.distance, runningRecordItem.durationSec,
             runningRecordItem.heartRate, runningRecordItem.cadence, runningRecordItem.orderIndex,

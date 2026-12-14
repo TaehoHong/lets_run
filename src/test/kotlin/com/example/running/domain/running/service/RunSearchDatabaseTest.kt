@@ -13,6 +13,7 @@ import com.example.running.domain.running.enums.RunningRecordSource.HEALTH
 import com.example.running.domain.running.enums.RunningRecordSource.LIVE
 import com.example.running.domain.running.enums.RunningRecordSource.WEAR_OS
 import com.example.running.domain.running.enums.RunningRecordingMethod.MANUAL
+import com.example.running.domain.running.service.dto.RunAnalysisError.INVALID_ARGUMENT
 import com.example.running.domain.running.service.dto.RunAnalysisError.RUN_NOT_FOUND
 import com.example.running.domain.running.service.dto.RunAnalysisException
 import com.example.running.domain.running.service.dto.RunAnalysisFilter
@@ -83,6 +84,7 @@ class RunSearchDatabaseTest {
                 tx.setRollbackOnly()
                 val firstInstant = OffsetDateTime.parse("2024-03-10T05:00:00Z")
                 val endInstant = OffsetDateTime.parse("2024-03-11T04:00:00Z")
+                val laterInstant = firstInstant.plusDays(8)
                 val owner = User(0).also(em::persist)
                 val other = User(0).also(em::persist)
                 val disabled = User(0).apply { isEnabled = false }.also(em::persist)
@@ -103,31 +105,34 @@ class RunSearchDatabaseTest {
                     distance: Int = 1000,
                     heartRate: Short = 150,
                     manual: Boolean = false,
+                    appName: String? = null,
+                    importedAt: OffsetDateTime? = null,
                 ) = RunningRecord(user = user, shoe = shoe, distance = distance, durationSec = 300,
                     source = source, sourceAppId = appId, externalId = externalId, heartRate = heartRate,
+                    sourceAppName = appName, importedDatetime = importedAt,
                     isEnd = ended, isStatisticIncluded = included, startDatetime = at, isUserInput = manual,
                     endDatetime = at.plusSeconds(300), acceptanceStatus = acceptance).also(em::persist)
 
                 val latest = persist(at = endInstant.minusSeconds(1), shoe = ownShoe)
                 val earlier = persist(shoe = otherShoe)
                 val tie = persist(acceptance = PERSONAL_ONLY, manual = true, shoe = ownShoe)
+                val garmin = persist(source = GARMIN, externalId = "synthetic-garmin", importedAt = endInstant)
+                val health = persist(source = HEALTH, externalId = "synthetic-health", appId = "com.garmin.connect.mobile",
+                    appName = "Garmin Connect", importedAt = endInstant)
+                val appleWatch = persist(source = APPLE_WATCH, externalId = "1f6a220d-f670-4cb0-9e04-5db737baa9c4")
+                val wearOs = persist(source = WEAR_OS, externalId = "c003dec7-1bef-4d8b-8d0b-1a818582c764")
+                val liveWithImportMarkers = persist(at = laterInstant, externalId = "synthetic-live-import",
+                    appId = "com.synthetic.recording", appName = "Synthetic source", importedAt = laterInstant.plusSeconds(300),
+                    distance = 999, heartRate = 0)
                 val blocked = listOf(
-                    persist(source = GARMIN, externalId = "synthetic-garmin"),
-                    persist(source = HEALTH, externalId = "synthetic-health", appId = "com.garmin.connect.mobile"),
-                    persist(source = APPLE_WATCH, externalId = "1f6a220d-f670-4cb0-9e04-5db737baa9c4"),
-                    persist(source = WEAR_OS, externalId = "c003dec7-1bef-4d8b-8d0b-1a818582c764"),
-                    persist(externalId = "synthetic-unknown-import"),
-                    persist(appId = "com.garmin.connect.mobile"),
-                    persist(user = other), persist(ended = false), persist(included = false), persist(acceptance = PENDING),
+                    persist(user = other), persist(user = other, source = HEALTH, externalId = "foreign-health", importedAt = endInstant),
+                    persist(ended = false), persist(included = false), persist(acceptance = PENDING, included = false),
                 )
                 persist(user = disabled)
                 persist(user = deleted)
                 persist(at = firstInstant.minusSeconds(1))
                 persist(at = endInstant)
-                persist(distance = 999)
-                val fractional = persist(distance = 1001)
-                persist(heartRate = 0)
-                listOf(latest, blocked.first()).forEach { record ->
+                listOf(latest, garmin, blocked.first()).forEach { record ->
                     em.persist(RunningRecordItem(runningRecord = record, orderIndex = 0, distance = 1000, durationSec = 300,
                         startDatetime = record.startDatetime, endDatetime = checkNotNull(record.endDatetime), gpsPointsJson = "[]"))
                 }
@@ -135,9 +140,8 @@ class RunSearchDatabaseTest {
                 em.clear()
 
                 val filter = RunAnalysisFilter(LocalDate.parse("2024-03-10"), LocalDate.parse("2024-03-11"),
-                    ZoneId.of("America/New_York"), minDistanceMeters = 1000, maxDistanceMeters = 1000,
-                    minPaceSecPerKm = 300.0, maxPaceSecPerKm = 300.0, minHeartRateBpm = 150, maxHeartRateBpm = 150)
-                val grants = RunningRecordSource.entries.toSet()
+                    ZoneId.of("America/New_York"))
+                val grants = setOf(LIVE)
                 val stats = emf.unwrap(SessionFactory::class.java).statistics
                 stats.clear()
                 val page1 = service.searchRuns(owner.id, grants, filter, limit = 2)
@@ -148,14 +152,13 @@ class RunSearchDatabaseTest {
                 assertEquals(2L, stats.queryExecutionCount)
                 assertEquals(listOf(ownShoe.id, ownShoe.id), page1.runs.map { it.shoeId })
                 assertNull(page2.runs.single().shoeId)
-                assertEquals(listOf(tie.id), service.searchRuns(owner.id, grants,
-                    filter.copy(recordingMethods = setOf(MANUAL))).runs.map { it.runId })
-                val exactPace = checkNotNull(service.getRunDetails(owner.id, grants, fractional.id).run.paceSecPerKm)
-                assertEquals(listOf(fractional.id), service.searchRuns(owner.id, grants, filter.copy(
-                    minDistanceMeters = null, maxDistanceMeters = null, minPaceSecPerKm = exactPace, maxPaceSecPerKm = exactPace,
-                )).runs.map { it.runId })
-                assertTrue(service.searchRuns(owner.id, grants, filter.copy(shoeId = otherShoe.id)).runs.isEmpty())
-                assertTrue(service.searchRuns(owner.id, grants, filter.copy(sources = setOf(HEALTH, GARMIN))).runs.isEmpty())
+                assertEquals(MANUAL, page1.runs.last().recordingMethod)
+                val later = filter.copy(from = filter.from.plusDays(8), toExclusive = filter.toExclusive.plusDays(8))
+                val laterRun = service.searchRuns(owner.id, grants, later).runs.single()
+                assertEquals(liveWithImportMarkers.id, laterRun.runId)
+                assertEquals(999, laterRun.distanceMeters)
+                assertNull(laterRun.heartRateBpm)
+                assertTrue(service.searchRuns(owner.id, setOf(GARMIN), later).runs.isEmpty())
                 assertTrue(service.searchRuns(disabled.id, grants, filter).runs.isEmpty())
                 assertTrue(service.searchRuns(deleted.id, grants, filter).runs.isEmpty())
 
@@ -163,15 +166,41 @@ class RunSearchDatabaseTest {
                 val b = RunComparisonGroup.Ids(listOf(latest.id))
                 assertEquals(3000L, service.compareRuns(owner.id, grants, a, b).groupA.distanceMeters)
                 assertEquals(3000L, service.getRunningTrends(owner.id, grants, filter, DAY).buckets.single().distanceMeters)
-                blocked.forEach { record ->
-                    assertEquals(RUN_NOT_FOUND, assertFailsWith<RunAnalysisException> {
-                        service.getRunDetails(owner.id, grants, record.id)
-                    }.code)
-                }
                 statements.clear()
                 assertEquals(1000, service.getRunDetails(owner.id, grants, latest.id).splits.single().distanceMeters)
                 val itemRead = statements.single { "from running_record_item " in it.lowercase() }
                 assertFalse("gps_points_json" in itemRead.lowercase())
+
+                val allGrants = RunningRecordSource.entries.toSet()
+                val fullSearch = service.searchRuns(owner.id, allGrants, filter)
+                assertEquals(listOf(latest.id, wearOs.id, appleWatch.id, health.id, garmin.id, tie.id, earlier.id),
+                    fullSearch.runs.map { it.runId })
+                assertEquals(allGrants, fullSearch.runs.map { it.source }.toSet())
+                assertEquals(HEALTH, service.getRunDetails(owner.id, allGrants, health.id).run.source)
+                assertEquals(1000, service.getRunDetails(owner.id, allGrants, garmin.id).splits.single().distanceMeters)
+                blocked.forEach { record ->
+                    assertEquals(RUN_NOT_FOUND, assertFailsWith<RunAnalysisException> {
+                        service.getRunDetails(owner.id, allGrants, record.id)
+                    }.code)
+                }
+                assertEquals(7000L, service.compareRuns(owner.id, allGrants, a, b).groupA.distanceMeters)
+                assertEquals(7000L, service.getRunningTrends(owner.id, allGrants, filter, DAY).buckets.single().distanceMeters)
+
+                val partialGrants = setOf(LIVE, GARMIN)
+                assertEquals(listOf(latest.id, garmin.id, tie.id, earlier.id),
+                    service.searchRuns(owner.id, partialGrants, filter).runs.map { it.runId })
+                assertEquals(4000L, service.compareRuns(owner.id, partialGrants, a, b).groupA.distanceMeters)
+                assertEquals(4000L, service.getRunningTrends(owner.id, partialGrants, filter, DAY).buckets.single().distanceMeters)
+                assertEquals(RUN_NOT_FOUND, assertFailsWith<RunAnalysisException> {
+                    service.getRunDetails(owner.id, partialGrants, health.id)
+                }.code)
+                assertEquals(RUN_NOT_FOUND, assertFailsWith<RunAnalysisException> {
+                    service.compareRuns(owner.id, partialGrants, a, RunComparisonGroup.Ids(listOf(garmin.id, health.id)))
+                }.code)
+                val fullCursor = assertNotNull(service.searchRuns(owner.id, allGrants, filter, limit = 2).nextCursor)
+                assertEquals(INVALID_ARGUMENT, assertFailsWith<RunAnalysisException> {
+                    service.searchRuns(owner.id, partialGrants, filter, limit = 2, cursor = fullCursor)
+                }.code)
             }
         } finally {
             factory.destroy()

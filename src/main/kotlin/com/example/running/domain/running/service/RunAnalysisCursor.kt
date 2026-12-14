@@ -47,9 +47,6 @@ internal class RunAnalysisCursor {
 
     fun scope(memberId: Long, allowedSources: Set<RunningRecordSource>, filter: RunAnalysisFilter): String = listOf(
         memberId, allowedSources.map { it.name }.sorted(), filter.from, filter.toExclusive, filter.timeZone.id,
-        filter.minDistanceMeters, filter.maxDistanceMeters, filter.minPaceSecPerKm, filter.maxPaceSecPerKm,
-        filter.minHeartRateBpm, filter.maxHeartRateBpm, filter.sources?.map { it.name }?.sorted(),
-        filter.recordingMethods?.map { it.name }?.sorted(), filter.shoeId,
     ).joinToString("|")
 
     private fun sign(anchor: ByteArray, scope: String): ByteArray = Mac.getInstance(signingKey.algorithm).run {

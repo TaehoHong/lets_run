@@ -73,9 +73,18 @@ class RunningToolsHttpTest {
             assertEquals(mapper.readTree("false"), tool.at("/outputSchema/additionalProperties"))
             assertFalse(tool.at("/inputSchema/properties").has("memberId"))
         }
-        val sourceOptions = tools.first { it.path("name").textValue() == "search_runs" }
-            .at("/inputSchema/properties/sources/items/enum")
-        assertEquals(listOf("LIVE"), sourceOptions.map { it.textValue() })
+        val byName = tools.associateBy { it.path("name").textValue() }
+        val dateFields = setOf("from", "toExclusive", "timeZone")
+        val search = byName.getValue("search_runs")
+        assertEquals(dateFields + setOf("limit", "cursor"), search.at("/inputSchema/properties").fieldNames().asSequence().toSet())
+        assertEquals(
+            dateFields + "interval",
+            byName.getValue("get_running_trends").at("/inputSchema/properties").fieldNames().asSequence().toSet(),
+        )
+        val comparisonFilter = byName.getValue("compare_runs").at("/inputSchema/properties/groupA/properties/filter/properties")
+        assertEquals(dateFields, comparisonFilter.fieldNames().asSequence().toSet())
+        val sourceOptions = search.at("/outputSchema/properties/runs/items/properties/source/enum")
+        assertEquals(setOf("APPLE_WATCH", "GARMIN", "HEALTH", "LIVE", "WEAR_OS"), sourceOptions.map { it.textValue() }.toSet())
     }
 
     @ParameterizedTest
@@ -90,10 +99,13 @@ class RunningToolsHttpTest {
             "get_run_details | {\"runId\":41,\"private-marker\":\"private-marker\"}",
             "search_runs | {\"from\":\"2026-01-01\",\"toExclusive\":\"2026-02-01\",\"timeZone\":\"+09:00\"}",
             "search_runs | {\"from\":\"2026-02-30\",\"toExclusive\":\"2026-03-01\",\"timeZone\":\"Asia/Seoul\"}",
-            "search_runs | {\"from\":\"2026-01-01\",\"toExclusive\":\"2026-02-01\",\"timeZone\":\"Asia/Seoul\",\"sources\":[\"GARMIN\"]}",
-            "search_runs | {\"from\":\"2026-01-01\",\"toExclusive\":\"2026-02-01\",\"timeZone\":\"Asia/Seoul\",\"sources\":[\"APPLE_WATCH\"]}",
+            "search_runs | {\"timeZone\":\"Asia/Seoul\"}",
+            "search_runs | {\"from\":\"2026-01-01\",\"timeZone\":\"Asia/Seoul\",\"sources\":[\"GARMIN\"]}",
+            "search_runs | {\"from\":\"2026-01-01\",\"timeZone\":\"Asia/Seoul\",\"minDistanceMeters\":1000}",
             "compare_runs | {\"groupA\":{\"runIds\":[41],\"filter\":{},\"private-marker\":1},\"groupB\":{\"runIds\":[41]}}",
+            "compare_runs | {\"groupA\":{\"filter\":{\"from\":\"2026-01-01\",\"timeZone\":\"Asia/Seoul\",\"shoeId\":7}},\"groupB\":{\"runIds\":[41]}}",
             "get_running_trends | {\"from\":\"2026-01-01\",\"toExclusive\":\"2026-02-01\",\"timeZone\":\"Asia/Seoul\",\"interval\":\"WEEK\"}",
+            "get_running_trends | {\"from\":\"2026-01-01\",\"timeZone\":\"Asia/Seoul\",\"interval\":\"week\",\"minHeartRateBpm\":150}",
         ],
     )
     fun `invalid arguments return a safe tool error`(tool: String, arguments: String) {
@@ -104,15 +116,18 @@ class RunningToolsHttpTest {
     }
 
     @Test
-    fun `all tools return equivalent text and structured results from synthetic running records`() {
+    fun `all tools return equivalent text and structured results from mixed sources`() {
         val search = payload(call("search_runs", """{
-            "from":"2026-02-01","toExclusive":"2026-03-01","timeZone":"Asia/Seoul","minDistanceMeters":10000
-        }"""))
-        assertEquals(listOf(40), search.path("runs").map { it.path("runId").intValue() })
-        assertEquals(10000, search.at("/runs/0/distanceMeters").intValue())
-        assertTrue(search.path("nextCursor").isNull)
+            "from":"2026-01-01","toExclusive":"2026-01-19","timeZone":"Asia/Seoul"
+        }""", MEMBER_A_ALL_SOURCES))
+        assertEquals(listOf(44, 78, 41, 43, 42, 77, 79), search.path("runs").map { it.path("runId").intValue() })
+        assertEquals(
+            listOf("GARMIN", "WEAR_OS", "LIVE", "HEALTH", "LIVE", "APPLE_WATCH", "APPLE_WATCH"),
+            search.path("runs").map { it.path("source").textValue() },
+        )
 
-        val details = payload(call("get_run_details", """{"runId":41}"""))
+        val details = payload(call("get_run_details", """{"runId":77}""", MEMBER_A_ALL_SOURCES))
+        assertEquals("APPLE_WATCH", details.at("/run/source").textValue())
         assertEquals("COMPLETE", details.path("splitQuality").textValue())
         assertEquals(listOf(1000, 1000, 360), details.path("splits").map { it.path("distanceMeters").intValue() })
         assertEquals(listOf(300.0, 300.0, 108.0), details.path("splits").map { it.path("durationSec").doubleValue() })
@@ -122,33 +137,60 @@ class RunningToolsHttpTest {
 
         val comparison = payload(call("compare_runs", """{
             "groupA":{"runIds":[42,43,43]},"groupB":{"filter":{
-                "from":"2026-01-05","toExclusive":"2026-01-06","timeZone":"Asia/Seoul","maxDistanceMeters":2000
+                "from":"2026-01-06","timeZone":"Asia/Seoul"
             }}
-        }"""))
+        }""", MEMBER_A_ALL_SOURCES))
         assertEquals(2, comparison.at("/groupA/runCount").intValue())
         assertEquals(375.0, comparison.at("/groupA/paceSecPerKm").doubleValue())
         assertEquals(1, comparison.at("/groupA/missingHeartRateCount").intValue())
+        assertEquals(1, comparison.at("/groupB/runCount").intValue())
+        assertEquals(720, comparison.at("/groupB/durationSec").intValue())
+        assertEquals("2026-01-07", comparison.at("/selection/groupB/filter/toExclusive").textValue())
         assertEquals(-15.0, comparison.at("/delta/paceSecPerKm").doubleValue())
         assertEquals(0, comparison.path("overlapCount").intValue())
 
         val trends = payload(call("get_running_trends", """{
             "from":"2026-01-01","toExclusive":"2026-01-19","timeZone":"Asia/Seoul","interval":"week"
-        }"""))
+        }""", MEMBER_A_ALL_SOURCES))
         assertEquals(listOf("2025-12-29", "2026-01-05", "2026-01-12"), trends.path("buckets").map { it.path("from").textValue() })
-        assertEquals(listOf(2, 2, 0), trends.path("buckets").map { it.path("runCount").intValue() })
-        assertEquals(listOf(1, 1, 0), trends.path("buckets").map { it.path("activeDayCount").intValue() })
+        assertEquals(listOf(4, 3, 0), trends.path("buckets").map { it.path("runCount").intValue() })
+        assertEquals(listOf(7359, 5860, 0), trends.path("buckets").map { it.path("distanceMeters").intValue() })
+        assertEquals(listOf(2, 2, 0), trends.path("buckets").map { it.path("activeDayCount").intValue() })
         assertTrue(trends.at("/buckets/0/isPartial").booleanValue())
         assertTrue(trends.at("/buckets/2/paceSecPerKm").isNull)
     }
 
     @Test
-    fun `a valid search with no matching records succeeds with an empty page`() {
+    fun `search accepts one local date or a half-open range and returns an empty page when unmatched`() {
+        val day = payload(call("search_runs", """{
+            "from":"2026-02-07","timeZone":"Asia/Seoul"
+        }"""))
+        assertEquals(listOf(40), day.path("runs").map { it.path("runId").intValue() })
+        assertEquals("2026-02-08", day.at("/filter/toExclusive").textValue())
+
+        val range = payload(call("search_runs", """{
+            "from":"2026-02-01","toExclusive":"2026-02-07","timeZone":"Asia/Seoul"
+        }"""))
+        assertEquals(listOf(39), range.path("runs").map { it.path("runId").intValue() })
+
         val page = payload(call("search_runs", """{
-            "from":"2026-02-01","toExclusive":"2026-03-01","timeZone":"Asia/Seoul","minDistanceMeters":10001
+            "from":"2026-02-08","timeZone":"Asia/Seoul"
         }"""))
 
         assertEquals(mapper.readTree("[]"), page.path("runs"))
         assertTrue(page.path("nextCursor").isNull)
+    }
+
+    @Test
+    fun `a date-only trends query is limited by its connection source grant`() {
+        val trends = payload(call("get_running_trends", """{
+            "from":"2026-01-05","timeZone":"Asia/Seoul","interval":"day"
+        }"""))
+
+        val bucket = trends.path("buckets").single()
+        assertEquals("2026-01-06", trends.at("/filter/toExclusive").textValue())
+        assertEquals(1, bucket.path("runCount").intValue())
+        assertEquals(2360, bucket.path("distanceMeters").intValue())
     }
 
     @Test
@@ -214,6 +256,7 @@ class RunningToolsHttpTest {
         try {
             val response = postMcp(server, requestBody("tools/call", """{"name":"get_run_details","arguments":{"runId":41}}"""), MEMBER_A)
             assertEquals(401, response.statusCode())
+            assertEquals(77, payload(call("get_run_details", """{"runId":77}""", MEMBER_A_ALL_SOURCES)).at("/run/runId").intValue())
             assertEquals(99, payload(call("get_run_details", """{"runId":99}""", MEMBER_B)).at("/run/runId").intValue())
         } finally {
             withdrawn.set(false)
@@ -256,15 +299,17 @@ class RunningToolsHttpTest {
         private val rows = mapOf(
             7L to listOf(
                 run(45, "2026-03-08T03:00Z", 1000, 330),
-                run(40, "2026-02-07T03:00Z", 10000, 3600),
+                run(40, "2026-02-06T16:00Z", 10000, 3600),
                 run(39, "2026-02-06T03:00Z", 9999, 3600),
+                run(78, "2026-01-04T16:00Z", 1500, 450, source = RunningRecordSource.WEAR_OS),
                 run(41, "2026-01-04T16:00Z", 2360, 708),
-                run(44, "2026-01-04T16:00Z", 2000, 720),
-                run(43, "2026-01-03T03:00Z", 3000, 1200, heartRateBpm = 0),
+                run(44, "2026-01-05T16:00Z", 2000, 720, source = RunningRecordSource.GARMIN),
+                run(43, "2026-01-03T03:00Z", 3000, 1200, heartRateBpm = 0, source = RunningRecordSource.HEALTH),
                 run(42, "2026-01-03T02:00Z", 1000, 300),
-                run(77, "2026-01-03T01:00Z", 1000, 300, source = RunningRecordSource.APPLE_WATCH),
+                run(77, "2026-01-03T01:00Z", 2360, 708, source = RunningRecordSource.APPLE_WATCH),
+                run(79, "2026-01-02T01:00Z", 999, 300, source = RunningRecordSource.APPLE_WATCH),
             ),
-            8L to listOf(run(99, "2026-02-08T03:00Z", 20000, 12000)),
+            8L to listOf(run(99, "2026-01-03T04:00Z", 20000, 12000)),
         )
 
         @Bean
@@ -274,6 +319,8 @@ class RunningToolsHttpTest {
         fun toolsVerifier(withdrawn: AtomicBoolean): McpTokenVerifier = McpTokenVerifier { token ->
             when {
                 token == "run-member-a" && !withdrawn.get() -> access(7)
+                token == "run-all-sources" ->
+                    McpAuthorization.Granted(McpAccess(7, RunningRecordSource.entries.toSet()))
                 token == "run-member-b" -> access(8)
                 token == "run-no-sources" -> McpAuthorization.Granted(McpAccess(7, emptySet()))
                 else -> McpAuthorization.InvalidToken
@@ -302,12 +349,10 @@ class RunningToolsHttpTest {
             val items = mock(RunningRecordItemQueryRepository::class.java) { call ->
                 check(call.method.name == "findAnalysisItems")
                 val runId = call.getArgument<Long>(2)
+                val sources = call.getArgument<Set<RunningRecordSource>>(1)
+                check(rows[call.getArgument<Long>(0)].orEmpty().any { it.runId == runId && it.source in sources })
                 when (runId) {
-                    41L -> {
-                        assertEquals(7L, call.getArgument<Long>(0))
-                        assertEquals(setOf(RunningRecordSource.LIVE), call.getArgument<Set<RunningRecordSource>>(1))
-                        listOf(RunAnalysisItem(1180, 354, 150, 160, 0), RunAnalysisItem(1180, 354, 0, 0, 1))
-                    }
+                    41L, 77L -> listOf(RunAnalysisItem(1180, 354, 150, 160, 0), RunAnalysisItem(1180, 354, 0, 0, 1))
                     45L -> listOf(RunAnalysisItem(1000, 300, 150, 160, 0), RunAnalysisItem(0, 30, 0, 0, 1))
                     else -> emptyList<RunAnalysisItem>()
                 }
@@ -318,9 +363,7 @@ class RunningToolsHttpTest {
         private fun matches(row: RunAnalysisRow, filter: RunAnalysisFilter?): Boolean {
             if (filter == null) return true
             val date = row.startedAt.atZoneSameInstant(filter.timeZone).toLocalDate()
-            return date >= filter.from && date < filter.toExclusive &&
-                (filter.minDistanceMeters?.let { row.distanceMeters >= it } ?: true) &&
-                (filter.maxDistanceMeters?.let { row.distanceMeters <= it } ?: true)
+            return date >= filter.from && date < filter.toExclusive
         }
 
         private fun run(
@@ -338,6 +381,7 @@ class RunningToolsHttpTest {
 
     private companion object {
         const val MEMBER_A = "Bearer run-member-a"
+        const val MEMBER_A_ALL_SOURCES = "Bearer run-all-sources"
         const val MEMBER_B = "Bearer run-member-b"
     }
 }

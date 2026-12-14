@@ -5,7 +5,6 @@ import com.example.running.domain.running.entity.QRunningRecord.Companion.runnin
 import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.enums.RunningAcceptanceStatus
 import com.example.running.domain.running.enums.RunningRecordSource
-import com.example.running.domain.running.service.dto.METERS_PER_KILOMETER
 import com.example.running.domain.running.service.dto.RunAnalysisFilter
 import com.example.running.domain.shoe.entity.QShoe.Companion.shoe
 import com.querydsl.core.BooleanBuilder
@@ -136,11 +135,10 @@ class QRunningRecordRepositoryImpl(
         after: RunAnalysisPosition?,
         ids: Set<Long>?,
     ): List<RunAnalysisRow> {
-        val scopedSources = sources.intersect(filter?.sources ?: sources).intersect(analysisSources)
-        if (scopedSources.isEmpty() || ids?.isEmpty() == true) return emptyList()
+        if (sources.none { it in analysisSources } || ids?.isEmpty() == true) return emptyList()
 
         val method = runningRecord.analysisRecordingMethod()
-        val conditions = BooleanBuilder(runningRecord.visibleForAnalysis(memberId, scopedSources))
+        val conditions = BooleanBuilder(runningRecord.visibleForAnalysis(memberId, sources))
         ids?.let { conditions.and(runningRecord.id.`in`(it)) }
         after?.let {
             conditions.and(runningRecord.startDatetime.lt(it.startedAt).or(
@@ -151,21 +149,6 @@ class QRunningRecordRepositoryImpl(
             val start = filter.from.atStartOfDay(filter.timeZone).withZoneSameInstant(ZoneOffset.UTC).toOffsetDateTime()
             val end = filter.toExclusive.atStartOfDay(filter.timeZone).withZoneSameInstant(ZoneOffset.UTC).toOffsetDateTime()
             conditions.and(runningRecord.startDatetime.goe(start)).and(runningRecord.startDatetime.lt(end))
-            filter.minDistanceMeters?.let { conditions.and(runningRecord.distance.goe(it)) }
-            filter.maxDistanceMeters?.let { conditions.and(runningRecord.distance.loe(it)) }
-            if (filter.minPaceSecPerKm != null || filter.maxPaceSecPerKm != null) {
-                val pace = runningRecord.durationSec.doubleValue().multiply(METERS_PER_KILOMETER.toDouble())
-                    .divide(runningRecord.distance.doubleValue().nullif(0.0))
-                filter.minPaceSecPerKm?.let { conditions.and(pace.goe(it)) }
-                filter.maxPaceSecPerKm?.let { conditions.and(pace.loe(it)) }
-            }
-            if (filter.minHeartRateBpm != null || filter.maxHeartRateBpm != null) {
-                conditions.and(runningRecord.heartRate.gt(0.toShort()))
-                filter.minHeartRateBpm?.let { conditions.and(runningRecord.heartRate.goe(it.toShort())) }
-                filter.maxHeartRateBpm?.let { conditions.and(runningRecord.heartRate.loe(it.toShort())) }
-            }
-            filter.recordingMethods?.let { conditions.and(method.`in`(it)) }
-            filter.shoeId?.let { conditions.and(shoe.id.eq(it)) }
         }
 
         return queryFactory.select(Projections.constructor(

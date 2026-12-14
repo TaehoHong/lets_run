@@ -20,7 +20,7 @@ class RunningTools(private val analysis: RunningAnalysisService, private val map
     @Bean
     fun searchRuns(): SyncToolSpecification = tool(
         "search_runs",
-        "Find the connected member's completed runs, ordered by latest start time and ID. Filter bounds are inclusive except toExclusive.",
+        "Find the connected member's completed runs in a local date range, ordered by latest start time and ID.",
         RunningToolSchemas.searchInput,
         RunningToolSchemas.searchOutput,
     ) { access, args ->
@@ -41,7 +41,7 @@ class RunningTools(private val analysis: RunningAnalysisService, private val map
     @Bean
     fun compareRuns(): SyncToolSpecification = tool(
         "compare_runs",
-        "Compare two selections of accessible runs. Each group uses run IDs or one filter. Differences are group B minus group A.",
+        "Compare two selections of accessible runs. Each group uses run IDs or a local date range. Differences are group B minus group A.",
         RunningToolSchemas.compareInput,
         RunningToolSchemas.compareOutput,
     ) { access, args ->
@@ -53,7 +53,7 @@ class RunningTools(private val analysis: RunningAnalysisService, private val map
     @Bean
     fun getRunningTrends(): SyncToolSpecification = tool(
         "get_running_trends",
-        "Group accessible runs by local calendar days, Monday-start weeks, or months. Includes empty and partial buckets.",
+        "Group accessible runs in a local date range by day, Monday-start week, or month. Includes empty and partial buckets.",
         RunningToolSchemas.trendsInput,
         RunningToolSchemas.trendsOutput,
     ) { access, args ->

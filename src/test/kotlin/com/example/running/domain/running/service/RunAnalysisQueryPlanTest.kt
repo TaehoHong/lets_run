@@ -2,8 +2,11 @@ package com.example.running.domain.running.service
 
 import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.entity.RunningRecordItem
+import com.example.running.domain.running.enums.RunningRecordSource.APPLE_WATCH
+import com.example.running.domain.running.enums.RunningRecordSource.GARMIN
+import com.example.running.domain.running.enums.RunningRecordSource.HEALTH
 import com.example.running.domain.running.enums.RunningRecordSource.LIVE
-import com.example.running.domain.running.enums.RunningRecordingMethod.MANUAL
+import com.example.running.domain.running.enums.RunningRecordSource.WEAR_OS
 import com.example.running.domain.running.repository.QRunningRecordRepositoryImpl
 import com.example.running.domain.running.repository.RunAnalysisPosition
 import com.example.running.domain.running.repository.RunningRecordItemQueryRepository
@@ -42,16 +45,17 @@ class RunAnalysisQueryPlanTest {
                     val queries = JPAQueryFactory(session)
                     val search = QRunningRecordRepositoryImpl(queries)
                     val filter = RunAnalysisFilter(LocalDate.parse("2024-03-10"), LocalDate.parse("2024-03-11"),
-                        ZoneId.of("America/New_York"), minDistanceMeters = 1000, maxDistanceMeters = 1000,
-                        minPaceSecPerKm = 300.0, maxPaceSecPerKm = 400.0, minHeartRateBpm = 145, maxHeartRateBpm = 155,
-                        recordingMethods = setOf(MANUAL), shoeId = 9)
+                        ZoneId.of("America/New_York"))
                     val selection = assertFailsWith<ObservedSql> {
                         search.findAnalysisRows(7, setOf(LIVE), 3, filter,
                             RunAnalysisPosition(OffsetDateTime.parse("2024-03-10T07:00:00Z"), 2))
                     }.sql
                     assertContains(selection, "left join shoe")
-                    assertContains(selection, "acceptance_status")
-                    assertContains(selection, "source_app_id is null")
+                    assertContains(selection, "is_end")
+                    assertContains(selection, "is_statistic_included")
+                    assertFalse("acceptance_status" in selection)
+                    assertFalse("source_app_id" in selection)
+                    assertFalse("imported_datetime" in selection)
                     assertContains(selection, "is_enabled")
                     assertContains(selection, "is_deleted")
                     assertContains(selection, "order by")
@@ -62,9 +66,25 @@ class RunAnalysisQueryPlanTest {
                     }.sql
                     assertContains(items, "from running_record_item")
                     assertContains(items, "is_statistic_included")
-                    assertContains(items, "source_app_id is null")
+                    assertFalse("acceptance_status" in items)
+                    assertFalse("source_app_id" in items)
                     assertContains(items, "limit")
                     assertFalse("gps_points_json" in items)
+
+                    val externalGrants = setOf(HEALTH, GARMIN, APPLE_WATCH, WEAR_OS)
+                    val externalSearch = assertFailsWith<ObservedSql> {
+                        search.findAnalysisRows(7, externalGrants, 3, filter)
+                    }.sql
+                    assertContains(externalSearch, "source in")
+                    assertContains(externalSearch, "user_id")
+                    assertFalse("external_id" in externalSearch.substringBefore(" from "))
+
+                    val externalItems = assertFailsWith<ObservedSql> {
+                        RunningRecordItemQueryRepository(queries).findAnalysisItems(7, externalGrants, 1, 3)
+                    }.sql
+                    assertContains(externalItems, "source in")
+                    assertContains(externalItems, "user_id")
+                    assertFalse("gps_points_json" in externalItems)
                 }
             }
         } finally {

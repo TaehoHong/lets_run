@@ -19,44 +19,24 @@ internal object RunningToolSchemas {
     private val string = type("string")
     private val boolean = type("boolean")
     private val nonnegativeInteger = integer + ("minimum" to 0)
-    private val distanceBound = nonnegativeInteger + ("maximum" to Int.MAX_VALUE)
-    private val nonnegativeNumber = number + ("minimum" to 0)
     private val nullableInteger = nullableType("integer")
     private val nullableNumber = nullableType("number")
     private val id = integer + mapOf("minimum" to 1, "maximum" to Long.MAX_VALUE)
     private val date = string + mapOf("format" to "date", "pattern" to "^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-    private val bpm = integer + mapOf("minimum" to 1, "maximum" to 255)
     private val sourceNames = supportedSources.map { it.name }.sorted()
     private val methodNames = RunningRecordingMethod.entries.map { it.name }
     private val interval = names(RunTrendInterval.entries.map { it.name.lowercase() })
 
     private val filterFields = mapOf(
         "from" to (date + ("description" to "First local start date, inclusive.")),
-        "toExclusive" to (date + ("description" to "End date, exclusive. At most $MAX_FILTER_DAYS local days.")),
+        "toExclusive" to (date + ("description" to "Exclusive end date. Omit to select only the start date. At most $MAX_FILTER_DAYS local days.")),
         "timeZone" to (string + ("description" to "IANA time zone, such as Asia/Seoul.")),
-        "minDistanceMeters" to distanceBound,
-        "maxDistanceMeters" to distanceBound,
-        "minPaceSecPerKm" to nonnegativeNumber,
-        "maxPaceSecPerKm" to nonnegativeNumber,
-        "minHeartRateBpm" to bpm,
-        "maxHeartRateBpm" to bpm,
-        "sources" to enumArray(sourceNames),
-        "recordingMethods" to enumArray(methodNames),
-        "shoeId" to (id + ("description" to "An owned shoe ID from a run result.")),
     )
-    private val filterRequired = listOf("from", "toExclusive", "timeZone")
+    private val filterRequired = listOf("from", "timeZone")
     val filter = obj(filterFields, filterRequired)
-    val comparisonGroup = obj(
-        mapOf(
-            "runIds" to (array(id) + mapOf(
-                "minItems" to 1,
-                "maxItems" to MAX_COMPARISON_IDS,
-                "description" to "Accessible run IDs. Repeated IDs count once within a group.",
-            )),
-            "filter" to filter,
-        ),
-        required = emptyList(),
-    ) + ("oneOf" to listOf(mapOf("required" to listOf("runIds")), mapOf("required" to listOf("filter"))))
+    private val filterOutput = obj(filterFields)
+    val comparisonGroup = comparisonGroupSchema(filter)
+    private val comparisonGroupOutput = comparisonGroupSchema(filterOutput)
 
     val searchInput = obj(
         filterFields + mapOf(
@@ -64,7 +44,7 @@ internal object RunningToolSchemas {
             "cursor" to (string + mapOf(
                 "minLength" to 1,
                 "maxLength" to MAX_CURSOR_LENGTH,
-                "description" to "The prior page's opaque nextCursor. Reuse the same filters.",
+                "description" to "The prior page's opaque nextCursor. Reuse the same date range and time zone.",
             )),
         ),
         filterRequired,
@@ -122,7 +102,7 @@ internal object RunningToolSchemas {
     ))
 
     val searchOutput = output(mapOf(
-        "filter" to filter,
+        "filter" to filterOutput,
         "pageCount" to integer,
         "runs" to array(run),
         "nextCursor" to nullableType("string"),
@@ -134,7 +114,7 @@ internal object RunningToolSchemas {
         "unallocatedDurationSec" to (nonnegativeInteger + ("description" to "Trailing stationary time excluded from complete kilometer splits.")),
     ))
     val compareOutput = output(mapOf(
-        "selection" to compareInput,
+        "selection" to obj(mapOf("groupA" to comparisonGroupOutput, "groupB" to comparisonGroupOutput)),
         "groupA" to comparisonTotals,
         "groupB" to comparisonTotals,
         "delta" to mapOf("anyOf" to listOf(obj(totalsFields), type("null"))),
@@ -142,10 +122,22 @@ internal object RunningToolSchemas {
         "unavailableReason" to (nullableType("string") + ("enum" to (RunComparisonUnavailable.entries.map { it.name } + null))),
     ))
     val trendsOutput = output(mapOf(
-        "filter" to filter,
+        "filter" to filterOutput,
         "interval" to interval,
         "buckets" to array(bucket),
     ))
+
+    private fun comparisonGroupSchema(range: ToolSchema) = obj(
+        mapOf(
+            "runIds" to (array(id) + mapOf(
+                "minItems" to 1,
+                "maxItems" to MAX_COMPARISON_IDS,
+                "description" to "Accessible run IDs. Repeated IDs count once within a group.",
+            )),
+            "filter" to range,
+        ),
+        required = emptyList(),
+    ) + ("oneOf" to listOf(mapOf("required" to listOf("runIds")), mapOf("required" to listOf("filter"))))
 
     private fun output(fields: Map<String, ToolSchema>) = obj(fields + mapOf(
         "coverage" to string,
@@ -163,6 +155,4 @@ internal object RunningToolSchemas {
     private fun nullableType(name: String): ToolSchema = mapOf("type" to listOf(name, "null"))
     private fun array(item: ToolSchema): ToolSchema = mapOf("type" to "array", "items" to item)
     private fun names(values: List<String>): ToolSchema = string + ("enum" to values)
-    private fun enumArray(values: List<String>): ToolSchema = array(names(values)) +
-        mapOf("minItems" to 1, "maxItems" to values.size, "uniqueItems" to true)
 }

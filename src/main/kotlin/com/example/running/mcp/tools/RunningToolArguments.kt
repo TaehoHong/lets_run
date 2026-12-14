@@ -1,9 +1,7 @@
 package com.example.running.mcp.tools
 
-import com.example.running.domain.running.enums.RunningRecordingMethod
 import com.example.running.domain.running.service.RunningAnalysisService.Companion.DEFAULT_PAGE_SIZE
 import com.example.running.domain.running.service.RunningAnalysisService.Companion.MAX_COMPARISON_IDS
-import com.example.running.domain.running.service.RunningAnalysisService.Companion.supportedSources
 import com.example.running.domain.running.service.dto.RunAnalysisError.INVALID_ARGUMENT
 import com.example.running.domain.running.service.dto.RunAnalysisException
 import com.example.running.domain.running.service.dto.RunAnalysisFilter
@@ -23,20 +21,14 @@ internal class RunningToolArguments(private val values: Map<*, *>, schema: ToolS
         }
     }
 
-    fun filter(): RunAnalysisFilter = RunAnalysisFilter(
-        from = localDate("from"),
-        toExclusive = localDate("toExclusive"),
-        timeZone = parseDateTime { ZoneId.of(string("timeZone")) },
-        minDistanceMeters = optionalInteger("minDistanceMeters"),
-        maxDistanceMeters = optionalInteger("maxDistanceMeters"),
-        minPaceSecPerKm = optionalNumber("minPaceSecPerKm"),
-        maxPaceSecPerKm = optionalNumber("maxPaceSecPerKm"),
-        minHeartRateBpm = optionalInteger("minHeartRateBpm"),
-        maxHeartRateBpm = optionalInteger("maxHeartRateBpm"),
-        sources = optionalEnums("sources", supportedSources),
-        recordingMethods = optionalEnums("recordingMethods", RunningRecordingMethod.entries),
-        shoeId = values["shoeId"]?.let(::strictLong),
-    )
+    fun filter(): RunAnalysisFilter {
+        val from = localDate("from")
+        return RunAnalysisFilter(
+            from = from,
+            toExclusive = if ("toExclusive" in values) localDate("toExclusive") else from.plusDays(1),
+            timeZone = parseDateTime { ZoneId.of(string("timeZone")) },
+        )
+    }
 
     fun limit(): Int = optionalInteger("limit") ?: DEFAULT_PAGE_SIZE
     fun cursor(): String? = values["cursor"]?.let { string("cursor") }
@@ -74,19 +66,6 @@ internal class RunningToolArguments(private val values: Map<*, *>, schema: ToolS
         val value = strictLong(it)
         if (value !in Int.MIN_VALUE..Int.MAX_VALUE) invalidArgument()
         value.toInt()
-    }
-
-    private fun optionalNumber(name: String): Double? = values[name]?.let {
-        (it as? Number)?.toDouble()?.takeIf(Double::isFinite) ?: invalidArgument()
-    }
-
-    private fun <T : Enum<T>> optionalEnums(name: String, options: Collection<T>): Set<T>? {
-        if (name !in values) return null
-        val items = array(name)
-        if (items.size !in 1..options.size) invalidArgument()
-        val parsed = items.map { item -> options.firstOrNull { it.name == item } ?: invalidArgument() }.toSet()
-        if (parsed.size != items.size) invalidArgument()
-        return parsed
     }
 
     private fun strictLong(value: Any?): Long = when (value) {

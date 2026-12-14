@@ -1,13 +1,19 @@
 package com.example.running.domain.running.repository
 
 import com.example.running.domain.running.entity.QRunningRecord
-import com.example.running.domain.running.enums.RunningAcceptanceStatus
 import com.example.running.domain.running.enums.RunningRecordSource
 import com.example.running.domain.running.enums.RunningRecordingMethod
 import com.querydsl.core.types.dsl.CaseBuilder
 import java.time.OffsetDateTime
+import java.util.Collections
 
-internal val analysisSources = setOf(RunningRecordSource.LIVE)
+internal val analysisSources = Collections.unmodifiableSet(setOf(
+    RunningRecordSource.LIVE,
+    RunningRecordSource.HEALTH,
+    RunningRecordSource.GARMIN,
+    RunningRecordSource.APPLE_WATCH,
+    RunningRecordSource.WEAR_OS,
+))
 
 internal const val ANALYSIS_QUERY_TIMEOUT_MS = 3_000
 
@@ -18,12 +24,7 @@ internal fun QRunningRecord.visibleForAnalysis(memberId: Long, sources: Set<Runn
     finishedFor(memberId)
         .and(user.isEnabled.isTrue)
         .and(user.isDeleted.isFalse)
-        .and(acceptanceStatus.`in`(RunningAcceptanceStatus.ACCEPTED, RunningAcceptanceStatus.PERSONAL_ONLY))
         .and(source.`in`(sources.intersect(analysisSources)))
-        .and(importedDatetime.isNull)
-        .and(sourceAppId.isNull)
-        .and(sourceAppName.isNull)
-        .and(externalId.isNull)
 
 internal fun QRunningRecord.analysisRecordingMethod() = CaseBuilder()
     .`when`(recordingMethod.isNotNull).then(recordingMethod)

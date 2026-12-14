@@ -43,20 +43,11 @@ internal fun RunTrendsResult.toToolResult(filter: RunAnalysisFilter, interval: R
     "buckets" to buckets.map { it.toToolValue() },
 )
 
-private fun RunAnalysisFilter.toToolValue(): Map<String, Any> = buildMap {
-    put("from", from.toString())
-    put("toExclusive", toExclusive.toString())
-    put("timeZone", timeZone.id)
-    minDistanceMeters?.let { put("minDistanceMeters", it) }
-    maxDistanceMeters?.let { put("maxDistanceMeters", it) }
-    minPaceSecPerKm?.let { put("minPaceSecPerKm", it) }
-    maxPaceSecPerKm?.let { put("maxPaceSecPerKm", it) }
-    minHeartRateBpm?.let { put("minHeartRateBpm", it) }
-    maxHeartRateBpm?.let { put("maxHeartRateBpm", it) }
-    sources?.let { put("sources", it.map { source -> source.name }.sorted()) }
-    recordingMethods?.let { put("recordingMethods", it.map { method -> method.name }.sorted()) }
-    shoeId?.let { put("shoeId", it) }
-}
+private fun RunAnalysisFilter.toToolValue() = mapOf(
+    "from" to from.toString(),
+    "toExclusive" to toExclusive.toString(),
+    "timeZone" to timeZone.id,
+)
 
 private fun RunComparisonGroup.toToolValue(): Map<String, Any> = when (this) {
     is RunComparisonGroup.Ids -> mapOf("runIds" to runIds.distinct())

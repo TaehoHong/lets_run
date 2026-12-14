@@ -10,15 +10,6 @@ data class RunAnalysisFilter(
     val from: LocalDate,
     val toExclusive: LocalDate,
     val timeZone: ZoneId,
-    val minDistanceMeters: Int? = null,
-    val maxDistanceMeters: Int? = null,
-    val minPaceSecPerKm: Double? = null,
-    val maxPaceSecPerKm: Double? = null,
-    val minHeartRateBpm: Int? = null,
-    val maxHeartRateBpm: Int? = null,
-    val sources: Set<RunningRecordSource>? = null,
-    val recordingMethods: Set<RunningRecordingMethod>? = null,
-    val shoeId: Long? = null,
 )
 
 sealed interface RunComparisonGroup {

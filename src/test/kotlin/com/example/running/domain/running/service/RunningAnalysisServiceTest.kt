@@ -1,9 +1,11 @@
 package com.example.running.domain.running.service
 
 import com.example.running.domain.running.enums.RunningRecordSource
+import com.example.running.domain.running.enums.RunningRecordSource.APPLE_WATCH
 import com.example.running.domain.running.enums.RunningRecordSource.GARMIN
 import com.example.running.domain.running.enums.RunningRecordSource.HEALTH
 import com.example.running.domain.running.enums.RunningRecordSource.LIVE
+import com.example.running.domain.running.enums.RunningRecordSource.WEAR_OS
 import com.example.running.domain.running.enums.RunningRecordingMethod.RECORDED
 import com.example.running.domain.running.repository.RunAnalysisItem
 import com.example.running.domain.running.repository.RunAnalysisPosition
@@ -48,7 +50,7 @@ class RunningAnalysisServiceTest {
         stubRows(listOf(first, second), limit = 2, filter = filter)
         stubRows(listOf(second), limit = 2, filter = filter, after = RunAnalysisPosition(start, 2))
 
-        val page = service.searchRuns(7, setOf(LIVE, HEALTH, GARMIN), filter, limit = 1)
+        val page = service.searchRuns(7, sources, filter, limit = 1)
         assertEquals(listOf(2L), page.runs.map { it.runId })
         val cursor = assertNotNull(page.nextCursor)
         val next = service.searchRuns(7, sources, filter, 1, cursor)
@@ -59,7 +61,7 @@ class RunningAnalysisServiceTest {
             service.searchRuns(8, sources, filter, 1, cursor)
         }.code)
         assertEquals(INVALID_ARGUMENT, assertFailsWith<RunAnalysisException> {
-            service.searchRuns(7, sources, filter.copy(shoeId = 9), 1, cursor)
+            service.searchRuns(7, sources, filter.copy(from = date("2024-01-02")), 1, cursor)
         }.code)
         assertEquals(INVALID_ARGUMENT, assertFailsWith<RunAnalysisException> {
             service.searchRuns(7, emptySet(), filter, 1, cursor)
@@ -67,6 +69,24 @@ class RunningAnalysisServiceTest {
         val tampered = (if (cursor.first() == 'A') "B" else "A") + cursor.drop(1)
         assertEquals(INVALID_ARGUMENT, assertFailsWith<RunAnalysisException> {
             service.searchRuns(7, sources, filter, 1, tampered)
+        }.code)
+    }
+
+    @Test
+    fun `all five source grants reach analysis and a cursor cannot cross a partial grant`() {
+        val allGrants = setOf(LIVE, HEALTH, GARMIN, APPLE_WATCH, WEAR_OS)
+        val allRows = listOf(row(5, source = LIVE), row(4, source = HEALTH), row(3, source = GARMIN),
+            row(2, source = APPLE_WATCH), row(1, source = WEAR_OS))
+        stubRows(allRows, limit = 6, filter = filter, grants = allGrants)
+        stubRows(allRows.take(2), limit = 2, filter = filter, grants = allGrants)
+        val partialGrants = setOf(LIVE, GARMIN)
+        stubRows(listOf(allRows[0], allRows[2]), limit = 6, filter = filter, grants = partialGrants)
+
+        assertEquals(allGrants, service.searchRuns(7, allGrants, filter, 5).runs.map { it.source }.toSet())
+        assertEquals(listOf(LIVE, GARMIN), service.searchRuns(7, partialGrants, filter, 5).runs.map { it.source })
+        val fullCursor = assertNotNull(service.searchRuns(7, allGrants, filter, 1).nextCursor)
+        assertEquals(INVALID_ARGUMENT, assertFailsWith<RunAnalysisException> {
+            service.searchRuns(7, partialGrants, filter, 1, fullCursor)
         }.code)
     }
 
@@ -151,7 +171,7 @@ class RunningAnalysisServiceTest {
     fun `filtered comparison counts beyond page size and empty groups have no delta`() {
         val groupA = (1L..51L).map { row(it) }
         stubRows(groupA, limit = 10_001, filter = filter)
-        val emptyFilter = filter.copy(minDistanceMeters = 1001)
+        val emptyFilter = filter.copy(from = date("2024-02-01"), toExclusive = date("2024-03-01"))
         stubRows(emptyList(), limit = 10_001, filter = emptyFilter)
 
         val actual = service.compareRuns(7, sources, RunComparisonGroup.Filter(filter), RunComparisonGroup.Filter(emptyFilter))
@@ -209,8 +229,9 @@ class RunningAnalysisServiceTest {
         filter: RunAnalysisFilter? = null,
         after: RunAnalysisPosition? = null,
         ids: Set<Long>? = null,
+        grants: Set<RunningRecordSource> = sources,
     ) {
-        `when`(records.findAnalysisRows(7, sources, limit, filter, after, ids)).thenReturn(rows)
+        `when`(records.findAnalysisRows(7, grants, limit, filter, after, ids)).thenReturn(rows)
     }
 
     private fun stubItems(rows: List<RunAnalysisItem>) {
