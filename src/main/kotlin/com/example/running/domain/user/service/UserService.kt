@@ -1,5 +1,6 @@
 package com.example.running.domain.user.service
 
+import com.example.running.domain.avatar.AvatarAssets
 import com.example.running.domain.auth.service.AppleTokenRevokeService
 import com.example.running.domain.auth.service.OAuthTokenService
 import com.example.running.domain.auth.service.dto.UserCreationDto
@@ -50,7 +51,9 @@ class UserService(
 
 
     fun getUserDataDto(userId: Long): UserDataDto {
-        return userRepository.getUserDataDtoById(userId)
+        return userRepository.getUserDataDtoById(userId).apply {
+            equippedItems.removeAll { AvatarAssets.hidden(it.name) }
+        }
     }
 
     fun getUserDto(id: Long): UserDto {

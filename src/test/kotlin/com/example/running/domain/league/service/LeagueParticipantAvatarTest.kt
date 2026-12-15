@@ -13,10 +13,34 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.web.context.request.RequestContextHolder
+import org.springframework.web.context.request.ServletRequestAttributes
 import java.time.OffsetDateTime
 import kotlin.test.assertEquals
 
 class LeagueParticipantAvatarTest {
+    @Test
+    fun `legacy rankings omit only the unsupported layer`() {
+        val repository = mock(LeagueParticipantRepository::class.java)
+        val service = LeagueParticipantService(repository, mock(LeagueRankChangeService::class.java))
+        val runner = LeagueRankingRow(11, 7, "runner", null, 800, false, 9, "#123456",
+            20, "Normal_Hair9", 1, "Hair/")
+        `when`(repository.findRankingRows(42)).thenReturn(listOf(
+            runner, runner.copy(itemId = 62, itemName = "solar-top", itemTypeId = 2, unityFilePath = "Cloth/")
+        ))
+        val request = MockHttpServletRequest()
+        RequestContextHolder.setRequestAttributes(ServletRequestAttributes(request))
+        try {
+            fun keys() = service.getRankedParticipants(42, 7).single().avatar!!.equippedItems.map { it.name }
+            assertEquals(listOf("Normal_Hair9"), keys())
+            request.addHeader("X-Avatar-Assets", "sprout-11")
+            assertEquals(listOf("Normal_Hair9", "solar-top"), keys())
+        } finally {
+            RequestContextHolder.resetRequestAttributes()
+        }
+    }
+
     @Test
     fun `current and result rankings keep one rank per participant and expose only equipped appearance`() {
         val repository = mock(LeagueParticipantRepository::class.java)

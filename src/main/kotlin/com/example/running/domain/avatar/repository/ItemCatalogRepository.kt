@@ -1,5 +1,6 @@
 package com.example.running.domain.avatar.repository
 
+import com.example.running.domain.avatar.AvatarAssets
 import com.example.running.domain.avatar.controller.dto.ItemCatalogTypeProgressResponse
 import com.example.running.domain.avatar.controller.dto.ItemOwnership
 import com.example.running.domain.avatar.controller.dto.ItemSearchRequest
@@ -20,7 +21,7 @@ import java.sql.Types
 class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
 
     fun findItems(userId: Long, request: ItemSearchRequest): List<ItemDto> {
-        val params = MapSqlParameterSource("userId", userId)
+        val params = visibilityParams().addValue("userId", userId)
             .addValue("language", request.language, Types.VARCHAR)
             .addValue("limit", request.size.toLong() + 1)
         val conditions = mutableListOf(IS_VISIBLE)
@@ -90,7 +91,7 @@ class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
         GROUP BY t.id, t.name
         ORDER BY t.id
         """.trimIndent(),
-        mapOf("userId" to userId),
+        visibilityParams().addValue("userId", userId),
     ) { rs, _ ->
         ItemCatalogTypeProgressResponse(
             itemType = ItemTypeResponse(rs.getShort("id"), rs.getString("name")),
@@ -116,7 +117,7 @@ class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
         val columns = order.joinToString { it.expression }
         val anchor = jdbc.query(
             "SELECT $columns FROM item i WHERE i.id = :cursor AND $IS_VISIBLE",
-            mapOf("cursor" to cursor),
+            visibilityParams().addValue("cursor", cursor),
         ) { rs, _ -> order.indices.map { rs.getLong(it + 1) } }.singleOrNull()
             ?: throw ApiException("Item cursor is no longer valid. Start from the first page.", HttpStatus.BAD_REQUEST)
         anchor.forEachIndexed { index, value -> params.addValue("anchor$index", value) }
@@ -132,11 +133,15 @@ class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
 
     private data class OrderColumn(val expression: String, val direction: SortDirection = SortDirection.ASC)
 
+    private fun visibilityParams() = MapSqlParameterSource("legacy", AvatarAssets.legacy)
+        .addValue("sproutKeys", AvatarAssets.hiddenKeys.ifEmpty { setOf("") })
+
     private companion object {
-        const val IS_VISIBLE = "i.is_active = 1"
+        const val IS_VISIBLE = "i.is_active = 1 AND (:legacy = 0 OR i.name NOT IN (:sproutKeys))"
         const val IS_OWNED = """EXISTS (
             SELECT 1 FROM user_item ui
             WHERE ui.item_id = i.id AND ui.user_id = :userId AND ui.is_enabled = 1 AND ui.is_expired = 0
+              AND (ui.expire_datetime IS NULL OR ui.expire_datetime > CURRENT_TIMESTAMP)
         )"""
         const val TIER_ORDER = "CASE i.tier WHEN 'COMMON' THEN 1 WHEN 'RARE' THEN 2 WHEN 'EPIC' THEN 3 WHEN 'LEGENDARY' THEN 4 END"
     }

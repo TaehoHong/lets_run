@@ -1,10 +1,11 @@
 package com.example.running.domain.avatar.service
 
+import com.example.running.domain.avatar.AvatarAssets
 import com.example.running.domain.avatar.entity.AvatarUserItem
-import com.example.running.domain.avatar.entity.Item
 import com.example.running.domain.avatar.repository.AvatarUserItemQueryRepository
 import com.example.running.domain.avatar.repository.AvatarUserItemRepository
-import com.example.running.utils.alsoIfTrue
+import com.example.running.exception.ApiException
+import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -22,44 +23,59 @@ class AvatarUserItemService(
 
     @Transactional(rollbackFor = [Exception::class])
     fun deleteAllByAvatarId(avatarId: Long) {
-        avatarUserItemRepository.deleteAllByAvatarId(avatarId)
+        if (!AvatarAssets.legacy) {
+            avatarUserItemRepository.deleteAllByAvatarId(avatarId)
+            return
+        }
+        // Legacy PUTs omit slots that the client cannot render.
+        val visible = getAllByAvatarId(avatarId).filterNot { AvatarAssets.hidden(it.userItem.item.name) }
+        avatarUserItemRepository.deleteAll(visible)
     }
 
     @Transactional(rollbackFor = [Exception::class])
     fun deleteAllByAvatarIdAndItemTypeIds(avatarId: Long, itemTypeIds: List<Short>) {
+        if (AvatarAssets.legacy) {
+            val visible = getAllByAvatarId(avatarId).filter {
+                it.userItem.item.itemType.id in itemTypeIds && !AvatarAssets.hidden(it.userItem.item.name)
+            }
+            avatarUserItemRepository.deleteAll(visible)
+            return
+        }
         avatarUserItemQueryRepository.findAllIdsByAvatarIdAndItemTypeIds(avatarId, itemTypeIds)
             .let { avatarUserItemRepository.deleteAllByIdInBatch(it) }
     }
 
     @Transactional(rollbackFor = [Exception::class])
-    fun saveAll(avatarId: Long, itemIds: List<Long>) {
-
-        userItemService.getAllByItemIds(itemIds)
-            .also {
-                verifyUserHaveItem(itemIds, it.map { it.item.id })
-                verifyItemTypeNotDuplicated(it.map { it.item })
-            }
-            .map { AvatarUserItem(avatarId, it) }
-            .let { avatarUserItemRepository.saveAll(it) }
+    fun saveAll(userId: Long, avatarId: Long, itemIds: List<Long>) {
+        if (itemIds.isEmpty()) return
+        val owned = userItemService.getAllByItemIds(userId, itemIds)
+        if (owned.map { it.item.id }.toSet() != itemIds.toSet()) {
+            throw ApiException("보유하지 않은 아이템이 존재합니다.", HttpStatus.BAD_REQUEST)
+        }
+        val slots = owned.map { it.item.itemType.id }.toSet()
+        if (slots.size != itemIds.size || slots.size != owned.size) {
+            throw ApiException("중복된 타입이 존재합니다.", HttpStatus.BAD_REQUEST)
+        }
+        if (owned.any { AvatarAssets.hidden(it.item.name) }) {
+            throw ApiException("앱 업데이트가 필요한 아이템입니다.", HttpStatus.BAD_REQUEST)
+        }
+        checkVisibleSlots(avatarId, slots)
+        avatarUserItemRepository.saveAll(owned.map { AvatarUserItem(avatarId, it) })
     }
 
-    private fun verifyUserHaveItem(inputItemIds: List<Long>, havingItemIds: List<Long>) {
-        inputItemIds.map { havingItemIds.contains(it) }
-            .contains(false)
-            .alsoIfTrue { throw IllegalArgumentException("보유하지 않은 아이템이 존재합니다.") }
-    }
-
-    private fun verifyItemTypeNotDuplicated(items: List<Item>) {
-        items.map { it.itemType.id }
-            .groupingBy { it }
-            .eachCount()
-            .filter { it.value > 1 }
-            .isNotEmpty()
-            .alsoIfTrue { throw IllegalArgumentException("중복된 타입이 존재합니다.")}
+    private fun checkVisibleSlots(avatarId: Long, slots: Collection<Short>) {
+        if (AvatarAssets.legacy && getAllByAvatarId(avatarId).any {
+            AvatarAssets.hidden(it.userItem.item.name) && it.userItem.item.itemType.id in slots
+        }) {
+            throw ApiException("앱 업데이트 후 착장을 변경해 주세요.", HttpStatus.CONFLICT)
+        }
     }
 
     @Transactional(rollbackFor = [Exception::class])
     fun deleteByAvatarIdAndItemId(avatarId: Long, itemId: Long) {
+        if (AvatarAssets.legacy && getAllByAvatarId(avatarId).any {
+            it.userItem.item.id == itemId && AvatarAssets.hidden(it.userItem.item.name)
+        }) return
         avatarUserItemQueryRepository.findIdByAvatarIdAndItemId(avatarId, itemId)
             ?.let {
                 avatarUserItemRepository.deleteById(it)

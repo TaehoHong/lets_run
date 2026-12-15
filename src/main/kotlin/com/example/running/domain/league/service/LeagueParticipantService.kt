@@ -1,5 +1,6 @@
 package com.example.running.domain.league.service
 
+import com.example.running.domain.avatar.AvatarAssets
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.league.repository.LeagueParticipantRepository
@@ -77,6 +78,7 @@ class LeagueParticipantService(
         val avatarId = participant.avatarId ?: return null
         val items = rows.mapNotNull { row ->
             if (row.avatarId != avatarId) return@mapNotNull null
+            if (row.itemName?.let(AvatarAssets::hidden) == true) return@mapNotNull null
             LeagueEquippedItemDto(
                 id = row.itemId ?: return@mapNotNull null,
                 name = row.itemName ?: return@mapNotNull null,

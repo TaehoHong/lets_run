@@ -1,5 +1,6 @@
 package com.example.running.domain.avatar.controller.dto
 
+import com.example.running.domain.avatar.AvatarAssets
 import com.example.running.domain.avatar.service.dto.AvatarDto
 
 class AvatarResponse(
@@ -15,6 +16,6 @@ class AvatarResponse(
         userId = avatarDto.userId,
         isMain = avatarDto.isMain,
         hairColor = avatarDto.hairColor,
-        avatarDto.avatarItemDtoList.map { AvatarItemResponse(it) }
+        avatarDto.avatarItemDtoList.filterNot { AvatarAssets.hidden(it.name) }.map { AvatarItemResponse(it) }
     )
 }

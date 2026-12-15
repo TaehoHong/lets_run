@@ -1,0 +1,358 @@
+package com.example.running.domain.avatar.service
+
+import com.example.running.domain.avatar.controller.AvatarController
+import com.example.running.domain.avatar.controller.ItemCatalogController
+import com.example.running.domain.avatar.controller.ItemController
+import com.example.running.domain.avatar.controller.UserItemController
+import com.example.running.domain.avatar.repository.AvatarRepository
+import com.example.running.domain.avatar.repository.AvatarUserItemQueryRepository
+import com.example.running.domain.avatar.repository.ItemCatalogRepository
+import com.example.running.domain.point.repository.UserPointRepository
+import com.example.running.domain.point.service.UserPointHistoryService
+import com.example.running.domain.point.service.UserPointService
+import com.example.running.domain.common.enums.AccountTypeName
+import com.example.running.domain.user.entity.User
+import com.example.running.domain.user.entity.UserAccount
+import com.example.running.domain.user.repository.QUserRepositoryImpl
+import com.example.running.exception.ApiException
+import com.example.running.exception.ControllerAdvice
+import com.example.running.security.vo.AuthenticationVo
+import com.querydsl.jpa.impl.JPAQueryFactory
+import jakarta.persistence.EntityManager
+import jakarta.persistence.EntityManagerFactory
+import jakarta.persistence.PersistenceContext
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.springframework.orm.jpa.JpaTransactionManager
+import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean
+import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter
+import org.springframework.security.authentication.TestingAuthenticationToken
+import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
+import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import org.springframework.transaction.annotation.EnableTransactionManagement
+import org.springframework.transaction.support.TransactionTemplate
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+// Opt in only against an isolated, disposable copy of the local catalog.
+@EnabledIfEnvironmentVariable(named = "AVATAR_EQUIPMENT_TEST_DB_URL", matches = "jdbc:mariadb://127[.]0[.]0[.]1:13397/running")
+@SpringJUnitConfig(AvatarEquipmentDatabaseTest.Config::class)
+class AvatarEquipmentDatabaseTest @Autowired constructor(
+    private val queries: JPAQueryFactory,
+    private val jdbc: JdbcTemplate,
+    private val tx: TransactionTemplate,
+    private val service: AvatarService,
+    controller: AvatarController,
+    purchases: UserItemController,
+    items: ItemService,
+    private val purchase: ItemPurchaseService,
+) {
+    @Configuration
+    @EnableJpaRepositories(basePackageClasses = [AvatarRepository::class, UserPointRepository::class])
+    @EnableTransactionManagement
+    @Import(UserItemController::class, ItemPurchaseService::class, UserPointService::class,
+        UserPointHistoryService::class, AvatarController::class, AvatarService::class, AvatarUserItemService::class, UserItemService::class,
+        ItemService::class, AvatarUserItemQueryRepository::class, ItemCatalogRepository::class)
+    class Config {
+        @Bean fun source() = DriverManagerDataSource(System.getenv("AVATAR_EQUIPMENT_TEST_DB_URL"),
+            System.getenv("AVATAR_EQUIPMENT_TEST_DB_USERNAME"), System.getenv("AVATAR_EQUIPMENT_TEST_DB_PASSWORD"))
+        @Bean fun jdbc() = JdbcTemplate(source())
+        @Bean fun named() = NamedParameterJdbcTemplate(source())
+        @Bean fun entityManagerFactory() = LocalContainerEntityManagerFactoryBean().apply {
+            dataSource = source()
+            setPackagesToScan("com.example.running.domain")
+            jpaVendorAdapter = HibernateJpaVendorAdapter()
+            setJpaPropertyMap(mapOf("hibernate.hbm2ddl.auto" to "none",
+                "hibernate.physical_naming_strategy" to "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"))
+        }
+        @Bean fun transactionManager(factory: EntityManagerFactory) = JpaTransactionManager(factory)
+        @Bean fun transaction(manager: JpaTransactionManager) = TransactionTemplate(manager)
+        @Bean fun queries(em: EntityManager) = JPAQueryFactory(em)
+    }
+
+    @PersistenceContext private lateinit var em: EntityManager
+    private val mvc = MockMvcBuilders.standaloneSetup(controller, purchases, ItemController(items), ItemCatalogController(items)).setControllerAdvice(ControllerAdvice()).build()
+    private val me = User(0)
+    private val other = User(0)
+    private var avatar = 0L
+    private val split by lazy { jdbc.queryForObject("SELECT COUNT(*) FROM item", Int::class.java) == 86 }
+    private val defaults get() = if (split) 4 else 3
+    private val shoes get() = if (split) setOf("New_Shoe_02") else emptySet()
+    private val client get() = if (split) "sprout-11-shoes" else "sprout-11"
+
+    @BeforeEach
+    fun setup() {
+        tx.executeWithoutResult {
+            em.persist(other)
+            em.persist(me)
+            service.createDefault(me.id)
+            service.createDefault(other.id)
+        }
+        avatar = service.getMainAvatar(me.id).id
+        SecurityContextHolder.getContext().authentication = TestingAuthenticationToken("runner", null).apply {
+            details = AuthenticationVo(me.id)
+        }
+    }
+
+    @AfterEach
+    fun cleanup() {
+        SecurityContextHolder.clearContext()
+        tx.executeWithoutResult {
+            jdbc.update("DELETE FROM avatar_user_item WHERE avatar_id IN (SELECT id FROM avatar WHERE user_id IN (?, ?))", me.id, other.id)
+            jdbc.update("DELETE FROM avatar WHERE user_id IN (?, ?)", me.id, other.id)
+            jdbc.update("DELETE FROM user_item WHERE user_id IN (?, ?)", me.id, other.id)
+            jdbc.update("DELETE FROM user_point_history WHERE user_id=?", me.id)
+            jdbc.update("DELETE FROM user_point WHERE user_id=?", me.id)
+            jdbc.update("DELETE FROM user_account WHERE user_id=?", me.id)
+            jdbc.update("DELETE FROM user WHERE id IN (?, ?)", me.id, other.id)
+        }
+    }
+
+    private fun item(name: String) = jdbc.queryForObject("SELECT id FROM item WHERE name = ?", Long::class.java, name)!!
+
+    @Test
+    fun `replace keeps only my copy of a shared item and the dye survives a fresh read`() {
+        tx.executeWithoutResult {
+            em.persist(UserAccount(me, AccountTypeName.GOOGLE.id, "runner-${me.id}@example.test", null))
+            jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,0)", me.id)
+        }
+        val hair = item("Normal_Hair9")
+        mvc.perform(put("/api/v1/avatars/$avatar").contentType("application/json")
+            .content("""{"itemIds":[$hair],"hairColor":"#AABBCC"}"""))
+            .andExpect(status().isOk)
+        mvc.perform(get("/api/v1/avatars/main"))
+            .andExpect(jsonPath("$.userId").value(me.id))
+            .andExpect(jsonPath("$.hairColor").value("#AABBCC"))
+            .andExpect(jsonPath("$.avatarItems.length()").value(1))
+            .andExpect(jsonPath("$.avatarItems[0].id").value(hair))
+        assertEquals(me.id, jdbc.queryForObject(
+            "SELECT ui.user_id FROM avatar_user_item a JOIN user_item ui ON ui.id=a.user_item_id WHERE a.avatar_id=? AND ui.item_id=$hair",
+            Long::class.java, avatar))
+        assertEquals(defaults, service.getMainAvatar(other.id).avatarItemDtoList.size)
+        val login = QUserRepositoryImpl(queries).getUserDataDtoById(me.id)
+        assertEquals("#AABBCC", login.hairColor)
+        assertEquals(setOf(hair) + shoes.map { item(it) }, login.equippedItems.map { it.id }.toSet())
+    }
+
+    @Test
+    fun `a shirt owned only by another runner cannot replace my shirt or dye`() {
+        val shirt = item("New_Cloth_01")
+        jdbc.update("INSERT INTO user_item(user_id,item_id,is_enabled) VALUES (?,?,1)", other.id, shirt)
+        mvc.perform(post("/api/v1/avatars/$avatar/items").contentType("application/json")
+            .content("""{"itemIds":[$shirt],"hairColor":"#AABBCC"}"""))
+            .andExpect(status().is4xxClientError)
+        val restored = service.getMainAvatar(me.id)
+        assertEquals("#000000", restored.hairColor)
+        assertEquals(setOf("Normal_Hair9", "New_Cloth_10", "New_Pant_02") + shoes, restored.avatarItemDtoList.map { it.name }.toSet())
+    }
+
+    @ParameterizedTest
+    @CsvSource("0,0", "1,1")
+    fun `disabled or expired ownership cannot be equipped`(enabled: Int, expired: Int) {
+        val shirt = item("New_Cloth_01")
+        jdbc.update("INSERT INTO user_item(user_id,item_id,is_enabled,is_expired) VALUES (?,?,?,?)",
+            me.id, shirt, enabled, expired)
+        mvc.perform(put("/api/v1/avatars/$avatar").contentType("application/json")
+            .content("""{"itemIds":[$shirt],"hairColor":"#AABBCC"}"""))
+            .andExpect(status().isBadRequest)
+        val restored = service.getMainAvatar(me.id)
+        assertEquals(defaults, restored.avatarItemDtoList.size)
+        assertEquals("#000000", restored.hairColor)
+    }
+
+    @Test
+    fun `partial change retains the other slots and full replacement can clear all slots`() {
+        val shirt = item("New_Cloth_01")
+        jdbc.update("INSERT INTO user_item(user_id,item_id,is_enabled) VALUES (?,?,1)", me.id, shirt)
+        mvc.perform(post("/api/v1/avatars/$avatar/items").contentType("application/json")
+            .content("""{"itemIds":[$shirt],"hairColor":"#AABBCC"}"""))
+            .andExpect(status().isOk)
+        assertEquals(setOf("Normal_Hair9", "New_Cloth_01", "New_Pant_02") + shoes,
+            service.getMainAvatar(me.id).avatarItemDtoList.map { it.name }.toSet())
+        mvc.perform(put("/api/v1/avatars/$avatar").contentType("application/json")
+            .content("""{"itemIds":[]}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.avatarItems.length()").value(0))
+            .andExpect(jsonPath("$.hairColor").value("#AABBCC"))
+    }
+
+    @Test
+    fun `two owned shirts cannot occupy one slot`() {
+        val shirt = item("New_Cloth_01")
+        jdbc.update("INSERT INTO user_item(user_id,item_id,is_enabled) VALUES (?,?,1)", me.id, shirt)
+        mvc.perform(put("/api/v1/avatars/$avatar").contentType("application/json")
+            .content("""{"itemIds":[$shirt,${item("New_Cloth_10")}]}"""))
+            .andExpect(status().isBadRequest)
+        assertEquals(defaults, service.getMainAvatar(me.id).avatarItemDtoList.size)
+    }
+
+    @ParameterizedTest
+    @CsvSource("solar,#FFFFFF", "aurora,#9370DB", "rally,#000000", "morning,#8B4513")
+    fun `new items can be purchased and equipped independently`(theme: String, dye: String) {
+        assumeTrue(jdbc.queryForObject("SELECT COUNT(*) FROM item", Int::class.java) != 56)
+        val names = listOf("$theme-hair", "$theme-top", "$theme-bottom") + if (split) listOf("$theme-shoes") else emptyList()
+        val ids = names.map { item(it) }
+        jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,30000)", me.id)
+        ids.forEach { id ->
+            mvc.perform(post("/api/v1/user-items").header("X-Avatar-Assets", client).contentType("application/json")
+                .content("""{"itemIds":[$id]}"""))
+                .andExpect(status().isOk)
+            mvc.perform(post("/api/v1/avatars/$avatar/items").header("X-Avatar-Assets", client).contentType("application/json")
+                .content("""{"itemIds":[$id],"hairColor":"$dye"}"""))
+                .andExpect(status().isOk)
+        }
+        val restored = service.getMainAvatar(me.id)
+        assertEquals(names.toSet(), restored.avatarItemDtoList.map { it.name }.toSet())
+        assertEquals(dye, restored.hairColor)
+        val total = if (split) when (theme) {
+            "solar" -> 28000
+            "aurora" -> 14000
+            "rally" -> 7000
+            else -> 3500
+        } else 3000
+        assertEquals(30000 - total, jdbc.queryForObject("SELECT point FROM user_point WHERE user_id=?", Int::class.java, me.id))
+    }
+
+    @Test
+    fun `legacy catalog and avatar never expose or silently erase sprout slots`() {
+        assumeTrue(jdbc.queryForObject("SELECT COUNT(*) FROM item", Int::class.java) != 56)
+        val shirt = item("solar-top")
+        jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,8000)", me.id)
+        for (route in listOf("/api/v1/items", "/api/v1/item-catalog/items")) {
+            mvc.perform(get(route).param("tier", "LEGENDARY"))
+                .andExpect(jsonPath("$.content.length()").value(0))
+            mvc.perform(get(route).header("X-Avatar-Assets", "sprout-11").param("tier", "LEGENDARY"))
+                .andExpect(jsonPath("$.content.length()").value(3))
+            mvc.perform(get(route).param("cursor", shirt.toString())).andExpect(status().isBadRequest)
+        }
+        mvc.perform(get("/api/v1/item-catalog/progress")).andExpect(jsonPath("$.totalCount").value(56))
+        mvc.perform(get("/api/v1/item-catalog/progress").header("X-Avatar-Assets", "sprout-11"))
+            .andExpect(jsonPath("$.totalCount").value(68))
+        mvc.perform(post("/api/v1/user-items").contentType("application/json")
+            .content("""{"itemIds":[$shirt]}""")).andExpect(status().isBadRequest)
+        purchase.purchase(me.id, listOf(shirt))
+        service.addOrChangeItems(me.id, avatar, listOf(shirt))
+        mvc.perform(get("/api/v1/avatars/main")).andExpect(jsonPath("$.avatarItems.length()").value(2))
+        mvc.perform(get("/api/v1/avatars/main").header("X-Avatar-Assets", "sprout-11"))
+            .andExpect(jsonPath("$.avatarItems.length()").value(3))
+        mvc.perform(put("/api/v1/avatars/$avatar").contentType("application/json")
+            .content("""{"itemIds":[${item("Normal_Hair9")}]}""")).andExpect(status().isOk)
+        mvc.perform(post("/api/v1/avatars/$avatar/items").contentType("application/json")
+            .content("""{"itemIds":[${item("Normal_Hair9")}]}""")).andExpect(status().isOk)
+        assertEquals(setOf("Normal_Hair9", "solar-top") + shoes,
+            service.getMainAvatar(me.id).avatarItemDtoList.map { it.name }.toSet())
+        mvc.perform(post("/api/v1/avatars/$avatar/items").contentType("application/json")
+            .content("""{"itemIds":[${item("New_Cloth_10")}]}""")).andExpect(status().isConflict)
+        mvc.perform(delete("/api/v1/avatars/$avatar/items/$shirt")).andExpect(status().isOk)
+        mvc.perform(delete("/api/v1/avatars/$avatar/items")).andExpect(status().isOk)
+        assertEquals(setOf(shirt) + shoes.map { item(it) }, service.getMainAvatar(me.id).avatarItemDtoList.map { it.itemId }.toSet())
+    }
+
+    @Test
+    fun `only the split client sees and buys shoes and legacy replacement preserves them`() {
+        assumeTrue(split)
+        val shoe = item("New_Shoe_03")
+        val pant = item("New_Pant_04")
+        jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,1500)", me.id)
+        mvc.perform(get("/api/v1/item-catalog/progress").header("X-Avatar-Assets", client))
+            .andExpect(jsonPath("$.totalCount").value(86)).andExpect(jsonPath("$.ownedCount").value(4))
+        for (old in listOf("unknown", "sprout-11")) {
+            for (id in listOf(shoe, pant, item("New_Hair_15"), item("New_Cloth_04"))) {
+                mvc.perform(post("/api/v1/user-items").header("X-Avatar-Assets", old)
+                    .contentType("application/json").content("""{"itemIds":[$id]}"""))
+                    .andExpect(status().is4xxClientError)
+            }
+        }
+        assertEquals(1500, jdbc.queryForObject("SELECT point FROM user_point WHERE user_id=?", Int::class.java, me.id))
+        mvc.perform(post("/api/v1/user-items").header("X-Avatar-Assets", client)
+            .contentType("application/json").content("""{"itemIds":[$shoe,$pant]}""")).andExpect(status().isOk)
+        mvc.perform(post("/api/v1/avatars/$avatar/items").header("X-Avatar-Assets", client)
+            .contentType("application/json").content("""{"itemIds":[$shoe]}""")).andExpect(status().isOk)
+        mvc.perform(put("/api/v1/avatars/$avatar").header("X-Avatar-Assets", "sprout-11")
+            .contentType("application/json").content("""{"itemIds":[$pant]}""")).andExpect(status().isOk)
+        assertEquals(setOf(pant, shoe), service.getMainAvatar(me.id).avatarItemDtoList.map { it.itemId }.toSet())
+        assertEquals(0, jdbc.queryForObject("SELECT point FROM user_point WHERE user_id=?", Int::class.java, me.id))
+    }
+
+    @Test
+    fun `invalid checkouts cannot charge for a subset of the request`() {
+        val shirt = item("New_Cloth_08")
+        jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,4000)", me.id)
+        for (ids in listOf("", "$shirt,$shirt", "$shirt,9223372036854775807")) {
+            mvc.perform(post("/api/v1/user-items").contentType("application/json")
+                .content("""{"itemIds":[$ids]}""")).andExpect(status().isBadRequest)
+        }
+        assertEquals(4000, jdbc.queryForObject("SELECT point FROM user_point WHERE user_id=?", Int::class.java, me.id))
+        assertEquals(defaults, jdbc.queryForObject("SELECT COUNT(*) FROM user_item WHERE user_id=?", Int::class.java, me.id))
+    }
+
+    @ParameterizedTest
+    @CsvSource("New_Cloth_08,2000", "New_Cloth_02,1000")
+    fun `parallel checkouts serialize ownership and available balance`(second: String, balance: Int) {
+        jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,?)", me.id, balance)
+        val ids = listOf(item("New_Cloth_08"), item(second))
+        val pool = Executors.newFixedThreadPool(2)
+        val start = CyclicBarrier(2)
+        try {
+            val results = ids.map { id ->
+                pool.submit<Boolean> {
+                    start.await(5, TimeUnit.SECONDS)
+                    try {
+                        purchase.purchase(me.id, listOf(id))
+                        true
+                    } catch (e: ApiException) {
+                        assertEquals(409, e.status.value())
+                        false
+                    }
+                }
+            }
+            assertEquals(1, results.count { it.get(10, TimeUnit.SECONDS) })
+        } finally {
+            pool.shutdownNow()
+        }
+        assertEquals(balance - 1000, jdbc.queryForObject("SELECT point FROM user_point WHERE user_id=?", Int::class.java, me.id))
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_point_history WHERE user_id=?", Int::class.java, me.id))
+        assertEquals(defaults + 1, jdbc.queryForObject("SELECT COUNT(*) FROM user_item WHERE user_id=?", Int::class.java, me.id))
+    }
+
+    @Test
+    fun `retrying equipment after purchase keeps one charge and one ownership`() {
+        val shirt = item("New_Cloth_08")
+        val price = jdbc.queryForObject("SELECT point FROM item WHERE id=?", Int::class.java, shirt)!!
+        check(price > 0)
+        jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,?)", me.id, price * 2)
+        mvc.perform(post("/api/v1/user-items").contentType("application/json")
+            .content("""{"itemIds":[$shirt]}"""))
+            .andExpect(status().isOk)
+        mvc.perform(put("/api/v1/avatars/$avatar").contentType("application/json")
+            .content("""{"itemIds":[$shirt],"hairColor":"bad"}"""))
+            .andExpect(status().isBadRequest)
+        mvc.perform(put("/api/v1/avatars/$avatar").contentType("application/json")
+            .content("""{"itemIds":[$shirt],"hairColor":"#000000"}"""))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.avatarItems[0].id").value(shirt))
+        assertEquals(price, jdbc.queryForObject("SELECT point FROM user_point WHERE user_id=?", Int::class.java, me.id))
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_item WHERE user_id=? AND item_id=?",
+            Int::class.java, me.id, shirt))
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_point_history WHERE user_id=? AND item_id=?",
+            Int::class.java, me.id, shirt))
+    }
+}

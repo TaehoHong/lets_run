@@ -26,9 +26,11 @@ import kotlin.test.assertTrue
 
 /** Reads only the local V1.13.2 catalog fixture. Performs no schema or fixture writes. */
 @EnabledIfEnvironmentVariable(
-    named = "ITEM_CATALOG_TEST_DB_URL", matches = "jdbc:mariadb://127\\.0\\.0\\.1:3395/running",
+    named = "ITEM_CATALOG_TEST_DB_URL", matches = "jdbc:mariadb://127\\.0\\.0\\.1:(3395|13397)/running",
 )
 class ItemCatalogDatabaseTest {
+    private var split = false
+    private var expanded = false
     private lateinit var service: ItemService
     private lateinit var transaction: TransactionTemplate
 
@@ -44,7 +46,11 @@ class ItemCatalogDatabaseTest {
         service = ItemService(mock(ItemRepository::class.java), ItemCatalogRepository(NamedParameterJdbcTemplate(source)))
         transaction.executeWithoutResult {
             val jdbc = JdbcTemplate(source)
-            assertEquals(1, jdbc.queryForObject(
+            val count = jdbc.queryForObject("SELECT COUNT(*) FROM item", Int::class.java)
+            split = count == 86
+            expanded = split || count == 68
+            assertTrue(count == 56 || expanded)
+            if (source.url?.contains(":3395/") == true) assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '1.13.2' AND success = 1",
                 Int::class.java,
             ))
@@ -52,17 +58,26 @@ class ItemCatalogDatabaseTest {
     }
 
     @Test
-    fun `defaults split the 56 items into two pages and preserve the deleted catalog number gap`() =
+    fun `default pages preserve the deleted number gap and include every catalog number once`() =
         transaction.executeWithoutResult {
             val first = service.getItemDtoPage(unknownUser, ItemSearchRequest())
             val next = service.getItemDtoPage(unknownUser, ItemSearchRequest(cursor = first.cursor))
             assertEquals((1L..30).toList(), first.content.map { it.id })
             assertEquals(30L, first.cursor)
             assertTrue(first.hasNext)
-            assertEquals((31L..35).toList() + (37L..57), next.content.map { it.id })
-            assertEquals(57L, next.cursor)
-            assertFalse(next.hasNext)
-            assertEquals(listOf("CL3", "CL5"), next.content.filter { it.id in 35L..37 }.map { it.catalogNumber })
+            assertEquals(expanded, next.hasNext)
+            assertEquals(next.content.last().id, next.cursor)
+            val last = if (expanded) service.getItemDtoPage(unknownUser, ItemSearchRequest(cursor = next.cursor)) else next
+            assertFalse(last.hasNext)
+            assertEquals(last.content.last().id, last.cursor)
+            val all = first.content + next.content + (if (expanded) last.content else emptyList())
+            val extra = if (expanded) 4 else 0
+            val restored = if (split) 1 else 0
+            val numbers = (1..32 + extra + restored).map { "HR$it" } +
+                (1..13 + extra + restored).filter { it != 4 }.map { "CL$it" } + (1..12 + extra).map { "PT$it" } +
+                (if (split) (1..16).map { "SH$it" } else emptyList())
+            assertEquals(numbers, all.map { it.catalogNumber })
+            assertEquals((1L..57).filter { it != 36L }, all.map { it.id }.filter { it <= 57 })
         }
 
     @Test
@@ -77,24 +92,27 @@ class ItemCatalogDatabaseTest {
             ))
             assertEquals(listOf(1L, 8L, 12L, 17L), first.content.map { it.id })
             assertEquals(listOf(20L, 24L, 27L, 28L), second.content.map { it.id })
-            assertEquals(listOf(2L, 3L, 4L, 5L), third.content.map { it.id })
+            assertEquals(if (split) listOf(3L, 4L, 5L, 7L) else listOf(2L, 3L, 4L, 5L), third.content.map { it.id })
 
             val descending = service.getItemDtoPage(unknownUser, ItemSearchRequest(
                 itemTypeId = 1, sort = ItemSort.PRICE, direction = SortDirection.DESC, size = 4,
             ))
-            assertEquals(listOf(2L, 3L, 4L, 5L), descending.content.map { it.id })
+            if (split) assertEquals(listOf(8000, 4000, 4000, 2000), descending.content.map { it.point })
+            else assertEquals(listOf(2L, 3L, 4L, 5L), descending.content.map { it.id })
         }
 
     @Test
     fun `old numeric itemType aliases the category and itemTypeId wins when both are supplied`() =
         transaction.executeWithoutResult {
             val legacy = service.getItemDtoPage(unknownUser, ItemSearchRequest(itemType = 2, excludeMyItems = true))
-            assertEquals(listOf(33L, 34L, 35L) + (37L..45), legacy.content.map { it.id })
+            val shirts = (1..(if (split) 18 else if (expanded) 17 else 13)).filter { it != 4 }.map { "CL$it" }
+            assertEquals(shirts, legacy.content.map { it.catalogNumber })
 
             val after = service.getItemDtoPage(unknownUser, ItemSearchRequest(
                 itemTypeId = 3, itemType = 2, direction = SortDirection.DESC, tier = ItemTier.COMMON,
             ))
-            assertEquals((57L downTo 46).toList(), after.content.map { it.id })
+            val pants = (12 downTo 1).filterNot { split && it in listOf(3,12) }.map { "PT$it" }
+            assertEquals(if (expanded) listOf("PT16") + pants else pants, after.content.map { it.catalogNumber })
         }
 
     @Test
@@ -110,27 +128,33 @@ class ItemCatalogDatabaseTest {
             assertNull(ja.description)
             assertTrue(ko.isFree)
             assertEquals(0, ko.point)
-            assertEquals(ItemTier.COMMON, ja.tier)
+            assertEquals(if (split) ItemTier.RARE else ItemTier.COMMON, ja.tier)
         }
 
     @Test
-    fun `empty owned and tier-filtered results are terminal and independent of catalog totals`() =
+    fun `ownership and rare filters are independent of catalog totals`() =
         transaction.executeWithoutResult {
             val owned = service.getItemDtoPage(unknownUser, ItemSearchRequest(ownership = ItemOwnership.OWNED))
             val rare = service.getItemDtoPage(unknownUser, ItemSearchRequest(tier = ItemTier.RARE))
             assertTrue(owned.content.isEmpty())
-            assertTrue(rare.content.isEmpty())
+            val expected = if (expanded) listOf("rally-hair", "rally-top", "rally-bottom") else emptyList()
+            if (split) {
+                assertEquals(21, rare.content.size)
+                assertTrue(rare.content.map { it.name }.containsAll(expected + "rally-shoes"))
+            } else assertEquals(expected, rare.content.map { it.name })
             assertNull(owned.cursor)
             assertFalse(owned.hasNext)
-            assertNull(rare.cursor)
+            assertEquals(rare.content.lastOrNull()?.id, rare.cursor)
             assertFalse(rare.hasNext)
 
             val progress = service.getCatalogProgress(unknownUser)
-            assertEquals(56L, progress.totalCount)
+            val extra = if (expanded) 4L else 0L
+            assertEquals(if (split) 86L else 56L + 3 * extra, progress.totalCount)
             assertEquals(0L, progress.ownedCount)
-            assertEquals(mapOf("HAIR" to 32L, "CLOTH" to 12L, "PANT" to 12L),
+            assertEquals(if (split) mapOf("HAIR" to 37L, "CLOTH" to 17L, "PANT" to 16L, "SHOE" to 16L)
+                else mapOf("HAIR" to 32L + extra, "CLOTH" to 12L + extra, "PANT" to 12L + extra),
                 progress.byItemType.associate { it.itemType.name to it.totalCount })
-            assertEquals(listOf(0L, 0L, 0L), progress.byItemType.map { it.ownedCount })
+            assertEquals(List(if (split) 4 else 3) { 0L }, progress.byItemType.map { it.ownedCount })
         }
 
     @Test

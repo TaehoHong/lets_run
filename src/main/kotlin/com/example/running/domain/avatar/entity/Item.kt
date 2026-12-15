@@ -26,4 +26,7 @@ class Item(
     @Column(name = "point", nullable = false, columnDefinition = "INT UNSIGNED")
     val point: Int,
 
+    @Column(name = "is_active", nullable = false, columnDefinition = "TINYINT(1)")
+    val active: Boolean = true,
+
 ): CreatedDatetime()
