@@ -7,7 +7,6 @@ import com.example.running.domain.league.service.LeagueRankSnapshot
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.league.entity.LeagueTier
-import com.example.running.domain.league.entity.UserLeagueInfo
 import com.example.running.domain.league.enums.LeagueTierType
 import com.example.running.domain.league.repository.LeagueParticipantRepository
 import com.example.running.domain.league.service.LeagueParticipantService
@@ -98,8 +97,6 @@ class RunningRecordControllerEndTimestampTest {
         `when`(repository.findByIdAndUserId(77, 7)).thenReturn(record)
         `when`(pointService.getOrCreateByUserId(7)).thenReturn(UserPoint(userId = 7, point = 50))
         `when`(userRepository.findById(7)).thenReturn(Optional.of(record.user))
-        `when`(userLeagueInfoService.getOrCreateUserLeagueInfo(record.user))
-            .thenReturn(UserLeagueInfo.createNewUser(record.user))
         `when`(sessionService.getOrCreateActiveSeasonByTier(LeagueTierType.BRONZE)).thenReturn(session)
         `when`(participantRepository.findById(11)).thenReturn(Optional.of(participant))
         `when`(rankChanges.capture(1)).thenAnswer {

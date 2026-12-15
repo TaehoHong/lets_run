@@ -1,6 +1,7 @@
 package com.example.running.domain.user.repository
 
 import com.example.running.domain.user.entity.QUserAccount.Companion.userAccount
+import com.example.running.domain.user.entity.AccountType
 import com.example.running.domain.user.entity.UserAccount
 import com.querydsl.jpa.impl.JPAQueryFactory
 import jakarta.persistence.LockModeType
@@ -11,6 +12,11 @@ import org.springframework.stereotype.Repository
 
 @Repository
 interface UserAccountRepository : JpaRepository<UserAccount, Long>, QUserAccountRepository {
+    // There is no account row to lock before the first registration of an email.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select provider from AccountType provider where provider.id in :ids order by provider.id")
+    fun lockProviders(ids: List<Short>): List<AccountType>
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select account from UserAccount account where account.user.id = :userId order by account.id")
     fun findAllByUserIdForUpdate(userId: Long): List<UserAccount>

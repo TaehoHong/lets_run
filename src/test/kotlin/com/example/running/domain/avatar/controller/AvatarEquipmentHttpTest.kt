@@ -21,7 +21,6 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
-import java.util.Optional
 
 class AvatarEquipmentHttpTest {
     private val avatars = mock(AvatarRepository::class.java)
@@ -35,10 +34,9 @@ class AvatarEquipmentHttpTest {
         SecurityContextHolder.getContext().authentication = TestingAuthenticationToken("runner", null).apply {
             details = AuthenticationVo(7L)
         }
-        val mine = Avatar(42, User(7), true, 0, "#8B4513")
-        `when`(avatars.existsByUserIdAndId(7, 42)).thenReturn(true)
-        `when`(avatars.findById(42)).thenReturn(Optional.of(mine))
-        `when`(avatars.findByUserIdAndIsMain(7, true)).thenReturn(mine)
+        val mine = Avatar(42, User(7), false, 0, "#8B4513")
+        `when`(avatars.findByUserIdAndId(7, 42)).thenReturn(mine)
+        `when`(avatars.findByUserIdAndIsMain(7, true)).thenReturn(Avatar(88, User(7), true, 0))
         `when`(avatars.findByUserIdAndIsMain(42, true)).thenReturn(Avatar(55, User(42), true, 0))
     }
 

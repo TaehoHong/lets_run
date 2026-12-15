@@ -146,16 +146,14 @@ class NotificationService(
         while (true) {
             val users = repository.activeUserIds(cursor)
             if (users.isEmpty()) break
-            val recipients = users.map {
-                repository.createNotification(it, NotificationType.NOTICE, "NOTICE:$id", id, null, now)
-            }
+            val recipients = repository.createNoticeRecipients(users, id, now)
             events.publishEvent(NotificationsReadyForPush(recipients))
             cursor = users.last()
         }
     }
 
     @Transactional
-    fun purgeExpired(now: Instant) = repository.expiredIds(now).forEach(repository::deleteExpired)
+    fun purgeExpired(now: Instant) = repository.deleteExpired(repository.expiredIds(now))
 
     private fun requireActive(userId: Long, forUpdate: Boolean = false) {
         if (!repository.isActive(userId, forUpdate)) throw ApiException("Account unavailable", HttpStatus.FORBIDDEN)

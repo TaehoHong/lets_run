@@ -2,12 +2,12 @@ package com.example.running.domain.league.service
 
 import com.example.running.domain.common.dto.CursorResult
 import com.example.running.domain.league.entity.LeagueSession
-import com.example.running.domain.league.entity.LeagueTier
 import com.example.running.domain.league.enums.LeagueSessionState
 import com.example.running.domain.league.enums.LeagueTierType
 import com.example.running.domain.league.repository.LeagueSessionRepository
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.DayOfWeek
 import java.time.Duration
@@ -53,37 +53,21 @@ class LeagueSessionService(
         ?: throw RuntimeException("리그를 찾을 수 없습니다.")
 
     @Transactional(readOnly = true)
-    fun getAllLeagueSeasonId(state: LeagueSessionState, cursor: Long?, pageSize: Long): CursorResult<Long> {
-        val contents = leagueSessionRepository.findAllIdByStatus(state, cursor, pageSize)
-        val hasNext = leagueSessionRepository.hasNext(state, contents.lastOrNull())
-
-        return CursorResult(
-            contents,
-            contents.lastOrNull(),
-            hasNext
-        )
+    fun getAllLeagueSeasonId(
+        state: LeagueSessionState, cursor: Long?, pageSize: Int, endingBy: OffsetDateTime? = null
+    ): CursorResult<Long> {
+        val ids = leagueSessionRepository.findAllIdByStatus(state, cursor, pageSize + 1L, endingBy)
+        val contents = ids.take(pageSize)
+        return CursorResult(contents, contents.lastOrNull(), ids.size > pageSize)
     }
 
-    @Transactional(rollbackFor = [Exception::class])
-    fun createNewSeason(): LeagueSession {
-
-        val (startDatetime, endDatetime) = calculateSeasonPeriod()
-
-        val newSeason = LeagueSession(
-            tier = LeagueTier(LeagueTierType.BRONZE),
-            startDatetime = startDatetime,
-            endDatetime = endDatetime,
-            isActive = true,
-            state = LeagueSessionState.ACTIVE
-        )
-        return leagueSessionRepository.save(newSeason)
-    }
-
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
+    fun createNewSeason(): LeagueSession = getOrCreateActiveSeasonByTier(LeagueTierType.BRONZE)
 
     /**
      * 특정 티어의 활성 시즌 조회 또는 생성
      */
-    @Transactional(rollbackFor = [Exception::class])
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun getOrCreateActiveSeasonByTier(tierType: LeagueTierType): LeagueSession {
         val now = OffsetDateTime.now(UTC)
         val existingSeason = leagueSessionRepository.findActiveByTierIdContaining(tierType.id, now)
@@ -91,10 +75,12 @@ class LeagueSessionService(
             return existingSeason
         }
 
-        // 활성 시즌이 없으면 새로 생성
+        // Serialize the first session creation before there is a session row to lock.
+        val tier = leagueSessionRepository.lockTier(tierType.id)
+        leagueSessionRepository.findActiveByTierIdContaining(tier.id, OffsetDateTime.now(UTC))?.let { return it }
         val (startDatetime, endDatetime) = calculateSeasonPeriod()
         val newSeason = LeagueSession(
-            tier = LeagueTier(tierType),
+            tier = tier,
             startDatetime = startDatetime,
             endDatetime = endDatetime,
             isActive = true,

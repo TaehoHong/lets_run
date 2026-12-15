@@ -49,7 +49,11 @@ class LeagueBotScheduler(
                 cursor = sessionIdPage.cursor
 
                 sessionIdPage.content.forEach { sessionId ->
-                    function(sessionId)
+                    try {
+                        function(sessionId)
+                    } catch (e: Exception) {
+                        logger.error(e) { "리그 봇 처리 실패: 세션 $sessionId" }
+                    }
                 }
             }
         } catch (e: Exception) {

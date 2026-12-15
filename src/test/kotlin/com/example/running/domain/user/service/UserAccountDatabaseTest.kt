@@ -114,13 +114,43 @@ class UserAccountDatabaseTest {
     fun cleanup() {
         try {
             if (userId != 0L) {
-                jdbc.update("DELETE FROM oauth_token WHERE user_account_id IN (?, ?)", firstId, secondId)
+                jdbc.update("DELETE FROM oauth_token WHERE user_account_id IN (SELECT id FROM user_account WHERE user_id = ?)", userId)
                 jdbc.update("DELETE FROM user_account WHERE user_id = ?", userId)
                 jdbc.update("DELETE FROM user WHERE id = ?", userId)
             }
         } finally {
             if (::factory.isInitialized) factory.destroy()
         }
+    }
+
+    @Test
+    fun `token persistence failure rolls back the linked account and permits a retry`() {
+        val email = "linked-$userId@example.test"
+        val tooLong = "x".repeat(1024)
+        assertFails { service.linkAccount(userId, email, AccountTypeName.APPLE, tooLong) }
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM user_account WHERE email = ?", Int::class.java, email))
+        val linked = service.linkAccount(userId, email, AccountTypeName.APPLE, "retry-token")
+        assertEquals("retry-token", jdbc.queryForObject(
+            "SELECT refresh_token FROM oauth_token WHERE user_account_id = ?", String::class.java, linked.id))
+    }
+
+    @Test
+    fun `parallel link requests leave one account and one token`() {
+        val email = "parallel-$userId@example.test"
+        val ready = java.util.concurrent.CyclicBarrier(2)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val results = List(2) {
+                executor.submit(Callable {
+                    ready.await(10, TimeUnit.SECONDS)
+                    runCatching { service.linkAccount(userId, email, AccountTypeName.APPLE, "new-token") }
+                })
+            }.map { it.get(15, TimeUnit.SECONDS) }
+            assertEquals(1, results.count { it.isSuccess })
+            assertEquals("이미 존재하는 이메일입니다.", results.single { it.isFailure }.exceptionOrNull()?.message)
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_account WHERE email = ?", Int::class.java, email))
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM oauth_token t JOIN user_account a ON a.id = t.user_account_id WHERE a.email = ?", Int::class.java, email))
+        } finally { executor.shutdownNow() }
     }
 
     @Test

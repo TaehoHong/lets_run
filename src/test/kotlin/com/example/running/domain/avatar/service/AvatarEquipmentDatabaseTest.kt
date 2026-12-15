@@ -1,8 +1,8 @@
 package com.example.running.domain.avatar.service
 
-import com.example.running.domain.avatar.controller.AvatarController
 import com.example.running.domain.avatar.controller.ItemCatalogController
 import com.example.running.domain.avatar.controller.ItemController
+import com.example.running.domain.avatar.controller.AvatarController
 import com.example.running.domain.avatar.controller.UserItemController
 import com.example.running.domain.avatar.repository.AvatarRepository
 import com.example.running.domain.avatar.repository.AvatarUserItemQueryRepository
@@ -10,11 +10,17 @@ import com.example.running.domain.avatar.repository.ItemCatalogRepository
 import com.example.running.domain.point.repository.UserPointRepository
 import com.example.running.domain.point.service.UserPointHistoryService
 import com.example.running.domain.point.service.UserPointService
+import com.example.running.domain.point.service.dto.PointUsageDto
+import com.example.running.domain.point.enums.PointTypeName
+import com.example.running.exception.ApiException
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertFailsWith
 import com.example.running.domain.common.enums.AccountTypeName
 import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.entity.UserAccount
 import com.example.running.domain.user.repository.QUserRepositoryImpl
-import com.example.running.exception.ApiException
 import com.example.running.exception.ControllerAdvice
 import com.example.running.security.vo.AuthenticationVo
 import com.querydsl.jpa.impl.JPAQueryFactory
@@ -36,7 +42,6 @@ import org.springframework.context.annotation.Import
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
-import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.orm.jpa.JpaTransactionManager
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter
@@ -48,22 +53,20 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.transaction.annotation.EnableTransactionManagement
 import org.springframework.transaction.support.TransactionTemplate
-import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 // Opt in only against an isolated, disposable copy of the local catalog.
-@EnabledIfEnvironmentVariable(named = "AVATAR_EQUIPMENT_TEST_DB_URL", matches = "jdbc:mariadb://127[.]0[.]0[.]1:13397/running")
+@EnabledIfEnvironmentVariable(named = "AVATAR_EQUIPMENT_TEST_DB_URL", matches = "jdbc:mariadb://127[.]0[.]0[.]1:[0-9]+/test_avatar")
 @SpringJUnitConfig(AvatarEquipmentDatabaseTest.Config::class)
 class AvatarEquipmentDatabaseTest @Autowired constructor(
     private val queries: JPAQueryFactory,
     private val jdbc: JdbcTemplate,
     private val tx: TransactionTemplate,
     private val service: AvatarService,
+    private val purchase: ItemPurchaseService,
+    private val points: UserPointService,
     controller: AvatarController,
     purchases: UserItemController,
     items: ItemService,
-    private val purchase: ItemPurchaseService,
 ) {
     @Configuration
     @EnableJpaRepositories(basePackageClasses = [AvatarRepository::class, UserPointRepository::class])
@@ -72,15 +75,14 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
         UserPointHistoryService::class, AvatarController::class, AvatarService::class, AvatarUserItemService::class, UserItemService::class,
         ItemService::class, AvatarUserItemQueryRepository::class, ItemCatalogRepository::class)
     class Config {
-        @Bean fun source() = DriverManagerDataSource(System.getenv("AVATAR_EQUIPMENT_TEST_DB_URL"),
-            System.getenv("AVATAR_EQUIPMENT_TEST_DB_USERNAME"), System.getenv("AVATAR_EQUIPMENT_TEST_DB_PASSWORD"))
+        @Bean fun source() = IsolatedCatalogDatabase.source
         @Bean fun jdbc() = JdbcTemplate(source())
         @Bean fun named() = NamedParameterJdbcTemplate(source())
         @Bean fun entityManagerFactory() = LocalContainerEntityManagerFactoryBean().apply {
             dataSource = source()
             setPackagesToScan("com.example.running.domain")
             jpaVendorAdapter = HibernateJpaVendorAdapter()
-            setJpaPropertyMap(mapOf("hibernate.hbm2ddl.auto" to "none",
+            setJpaPropertyMap(mapOf("hibernate.hbm2ddl.auto" to "none", "hibernate.jdbc.time_zone" to "UTC",
                 "hibernate.physical_naming_strategy" to "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy"))
         }
         @Bean fun transactionManager(factory: EntityManagerFactory) = JpaTransactionManager(factory)
@@ -127,6 +129,25 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     }
 
     private fun item(name: String) = jdbc.queryForObject("SELECT id FROM item WHERE name = ?", Long::class.java, name)!!
+
+    @Test
+    fun `new avatars follow active defaults while existing gear and unambiguous legacy choices stay put`() {
+        tx.executeWithoutResult { transaction ->
+            transaction.setRollbackOnly()
+            jdbc.update("UPDATE item SET is_active=0 WHERE name='Normal_Hair9'")
+            jdbc.update("UPDATE item SET is_default=1 WHERE name IN ('Normal_Hair1','New_Cloth_01')")
+            val signup = User(0)
+            em.persist(signup)
+            service.createDefault(signup.id)
+            em.flush()
+            fun equipped(userId: Long) = jdbc.queryForList("""
+                SELECT i.name FROM item i JOIN user_item ui ON ui.item_id=i.id
+                JOIN avatar_user_item ai ON ai.user_item_id=ui.id WHERE ui.user_id=? ORDER BY i.item_type_id
+            """.trimIndent(), String::class.java, userId)
+            assertEquals(listOf("Normal_Hair1", "New_Cloth_10", "New_Pant_02") + shoes, equipped(signup.id))
+            assertEquals(listOf("Normal_Hair9", "New_Cloth_10", "New_Pant_02") + shoes, equipped(me.id))
+        }
+    }
 
     @Test
     fun `replace keeps only my copy of a shared item and the dye survives a fresh read`() {
@@ -296,7 +317,7 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     fun `invalid checkouts cannot charge for a subset of the request`() {
         val shirt = item("New_Cloth_08")
         jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,4000)", me.id)
-        for (ids in listOf("", "$shirt,$shirt", "$shirt,9223372036854775807")) {
+        for (ids in listOf("", "$shirt,9223372036854775807")) {
             mvc.perform(post("/api/v1/user-items").contentType("application/json")
                 .content("""{"itemIds":[$ids]}""")).andExpect(status().isBadRequest)
         }
@@ -319,7 +340,7 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
                         purchase.purchase(me.id, listOf(id))
                         true
                     } catch (e: ApiException) {
-                        assertEquals(409, e.status.value())
+                        assertEquals(400, e.status.value())
                         false
                     }
                 }
@@ -331,6 +352,18 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
         assertEquals(balance - 1000, jdbc.queryForObject("SELECT point FROM user_point WHERE user_id=?", Int::class.java, me.id))
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_point_history WHERE user_id=?", Int::class.java, me.id))
         assertEquals(defaults + 1, jdbc.queryForObject("SELECT COUNT(*) FROM user_item WHERE user_id=?", Int::class.java, me.id))
+    }
+
+    @Test
+    fun `duplicate IDs charge once and a second purchase returns 400 without another charge`() {
+        fund()
+        val shirt = item("New_Cloth_08")
+        fun checkout() = mvc.perform(post("/api/v1/user-items").contentType("application/json")
+            .content("""{"itemIds":[$shirt,$shirt]}"""))
+        checkout().andExpect(status().isOk)
+        checkout().andExpect(status().isBadRequest)
+        assertEquals(-price(shirt), ledger())
+        assertEquals(100000 + ledger(), balance())
     }
 
     @Test
@@ -354,5 +387,93 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
             Int::class.java, me.id, shirt))
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_point_history WHERE user_id=? AND item_id=?",
             Int::class.java, me.id, shirt))
+    }
+
+    private fun concurrent(first: () -> Unit, second: () -> Unit): List<Boolean> {
+        val barrier = CyclicBarrier(2)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val futures = listOf(first, second).map { action ->
+                executor.submit<Boolean> {
+                    barrier.await(5, TimeUnit.SECONDS)
+                    try {
+                        action()
+                        true
+                    } catch (_: ApiException) {
+                        false
+                    }
+                }
+            }
+            return futures.map { it.get(10, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    private fun fund() = jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,100000)", me.id)
+    private fun balance() = jdbc.queryForObject("SELECT point FROM user_point WHERE user_id=?", Int::class.java, me.id)
+    private fun ledger() = jdbc.queryForObject(
+        "SELECT COALESCE(SUM(point),0) FROM user_point_history WHERE user_id=?", Int::class.java, me.id)!!
+    private fun price(id: Long) = jdbc.queryForObject("SELECT point FROM item WHERE id=?", Int::class.java, id)!!
+
+    @Test
+    fun `concurrent purchases of the same shirt create one entitlement and charge`() {
+        fund()
+        val shirt = item("New_Cloth_08")
+        val buy = { purchase.purchase(me.id, listOf(shirt)) }
+        assertEquals(1, concurrent(buy, buy).count { it })
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_item WHERE user_id=? AND item_id=?",
+            Int::class.java, me.id, shirt))
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_point_history WHERE user_id=? AND item_id=?",
+            Int::class.java, me.id, shirt))
+        assertEquals(-price(shirt), ledger())
+        assertEquals(100000 + ledger(), balance())
+    }
+
+    @Test
+    fun `concurrent purchases and a running reward preserve both ledger and balance`() {
+        fund()
+        val shirt = item("New_Cloth_08")
+        val second = item("New_Cloth_05")
+        val third = item("New_Cloth_06")
+        check(price(shirt) > 0 && price(second) > 0 && price(third) > 0)
+        assertEquals(listOf(true, true), concurrent(
+            { purchase.purchase(me.id, listOf(shirt)) },
+            { purchase.purchase(me.id, listOf(second)) }))
+        assertEquals(100000 - price(shirt) - price(second), balance())
+        assertEquals(listOf(true, true), concurrent(
+            { purchase.purchase(me.id, listOf(third)) },
+            { points.updatePoint(PointUsageDto(me.id, PointTypeName.RUNNING.id, 50)) }))
+        assertEquals(50 - price(shirt) - price(second) - price(third), ledger())
+        assertEquals(100000 + ledger(), balance())
+    }
+
+    @Test
+    fun `unavailable items cancel the entire purchase`() {
+        fund()
+        val shirt = item("New_Cloth_08")
+        assertFailsWith<ApiException> { purchase.purchase(me.id, listOf(shirt, -1L)) }
+        assertFailsWith<ApiException> { purchase.purchase(me.id, listOf(-1L)) }
+        tx.executeWithoutResult { status ->
+            status.setRollbackOnly()
+            jdbc.update("UPDATE item SET is_active=0 WHERE id=?", shirt)
+            assertFailsWith<ApiException> { purchase.purchase(me.id, listOf(shirt)) }
+        }
+        assertEquals(100000, balance())
+        assertEquals(0, ledger())
+        assertEquals(defaults, jdbc.queryForObject("SELECT COUNT(*) FROM user_item WHERE user_id=?", Int::class.java, me.id))
+    }
+
+    @Test
+    fun `history insert failure rolls back debit and credit`() {
+        fund()
+        assertFailsWith<org.springframework.dao.DataIntegrityViolationException> {
+            points.updatePoint(PointUsageDto(me.id, PointTypeName.RUNNING.id, 50, runningRecordId = 999999999))
+        }
+        assertFailsWith<org.springframework.dao.DataIntegrityViolationException> {
+            points.updatePoint(PointUsageDto(me.id, PointTypeName.PURCHASE_ITEM.id, -50, itemId = 999999999))
+        }
+        assertEquals(100000, balance())
+        assertEquals(0, ledger())
     }
 }

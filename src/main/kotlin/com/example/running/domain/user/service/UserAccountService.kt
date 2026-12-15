@@ -11,6 +11,7 @@ import com.example.running.exception.ApiException
 import com.example.running.utils.alsoIfTrue
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
 
@@ -22,12 +23,31 @@ class UserAccountService(
     private val userRepository: UserRepository
 ) {
 
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
+    fun linkAccount(userId: Long, email: String, accountType: AccountTypeName, refreshToken: String?): UserAccount {
+        // Linking checks email across providers. Sign-up takes the corresponding provider lock.
+        userAccountRepository.lockProviders(AccountTypeName.entries.map { it.id })
+        val owner = userRepository.findByIdForUpdate(userId) ?: throw ApiException(ApiError.NOT_FOUND_USER)
+        if (!owner.isEnabled || owner.isDeleted) throw ApiException(ApiError.NOT_FOUND_USER)
+        verifyEmailIsNotExists(email)
+        val linked = save(owner, email, accountType = accountType)
+        if (accountType == AccountTypeName.APPLE && refreshToken != null) {
+            oAuthTokenService.saveOrUpdate(linked, refreshToken)
+        }
+        return linked
+    }
+
+    @Transactional
+    fun lockForSignup(accountType: AccountTypeName) {
+        userAccountRepository.lockProviders(listOf(accountType.id))
+    }
+
     @Transactional(readOnly = true)
     fun verifyEmailIsNotExists(email: String) {
         // 활성화된 계정만 확인 (탈퇴한 계정은 제외)
         userAccountRepository.existsByEmailAndIsDeletedFalse(email)
             .alsoIfTrue {
-                throw RuntimeException("이미 존재하는 이메일입니다.")
+                throw ApiException(ApiError.ACCOUNT_ALREADY_IN_USE)
             }
     }
 

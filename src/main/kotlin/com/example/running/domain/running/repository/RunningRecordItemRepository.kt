@@ -1,21 +1,52 @@
 package com.example.running.domain.running.repository
 
+import com.example.running.domain.running.entity.QRunningRecord.Companion.runningRecord
+import com.example.running.domain.running.entity.QRunningRecordItem.Companion.runningRecordItem
 import com.example.running.domain.running.entity.RunningRecordItem
+import com.example.running.domain.running.enums.RunningRecordSource
+import com.querydsl.core.types.Projections
 import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Modifying
+import org.springframework.data.jpa.repository.Query
+import org.springframework.data.repository.query.Param
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import java.time.ZoneOffset
 
 interface RunningRecordItemRepository: JpaRepository<RunningRecordItem, Long>, RunningRecordItemJdbcRepository {
     fun findAllByRunningRecord_IdOrderByOrderIndexAsc(runningRecordId: Long): List<RunningRecordItem>
-    fun deleteAllByRunningRecord_Id(runningRecordId: Long)
+
+    @Query("select i.gpsPointsJson from RunningRecordItem i where i.runningRecord.id = :id and i.gpsPointsJson is not null order by i.orderIndex")
+    fun findRouteSegments(@Param("id") runningRecordId: Long): List<String>
+
+    @Modifying
+    @Query("delete from RunningRecordItem i where i.runningRecord.id = :id")
+    fun deleteAllByRunningRecord_Id(@Param("id") runningRecordId: Long)
 }
 
 @Repository
 class RunningRecordItemQueryRepository(
     private val queryFactory: JPAQueryFactory
 ) {
+    fun findAnalysisItems(
+        memberId: Long,
+        sources: Set<RunningRecordSource>,
+        runId: Long,
+        limit: Int,
+    ): List<RunAnalysisItem> {
+        if (sources.none { it in analysisSources }) return emptyList()
+        return queryFactory.select(Projections.constructor(
+            RunAnalysisItem::class.java, runningRecordItem.distance, runningRecordItem.durationSec,
+            runningRecordItem.heartRate, runningRecordItem.cadence, runningRecordItem.orderIndex,
+        )).from(runningRecordItem)
+            .join(runningRecordItem.runningRecord, runningRecord)
+            .where(runningRecord.id.eq(runId), runningRecord.visibleForAnalysis(memberId, sources))
+            .orderBy(runningRecordItem.orderIndex.asc(), runningRecordItem.id.asc())
+            .limit(limit.toLong())
+            .setHint("jakarta.persistence.query.timeout", ANALYSIS_QUERY_TIMEOUT_MS)
+            .fetch()
+    }
 }
 
 interface RunningRecordItemJdbcRepository {
@@ -46,7 +77,7 @@ class RunningRecordItemJdbcRepositoryImpl(
         """.trimIndent()
 
         val batchArgs = records.map { record ->
-            arrayOf(
+            arrayOf<Any?>(
                 record.runningRecord.id,
                 record.distance,
                 record.durationSec,

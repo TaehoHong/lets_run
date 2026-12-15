@@ -28,6 +28,7 @@ spring:
 
 logging:
   level:
+    io.modelcontextprotocol: 'OFF'
     #    org.hibernate:
     #      SQL: debug
     #      orm.jdbc.bind: trace

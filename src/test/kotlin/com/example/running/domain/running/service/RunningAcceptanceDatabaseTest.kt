@@ -41,7 +41,11 @@ import com.example.running.domain.running.repository.RunningRecordItemJdbcReposi
 import com.example.running.domain.running.repository.RunningRecordItemRepository
 import com.example.running.domain.running.repository.RunningRecordRepository
 import com.example.running.domain.running.service.dto.RunningRecordUpdateDto
+import com.example.running.domain.shoe.entity.Shoe
+import com.example.running.domain.shoe.repository.QShoeRepositoryImpl
+import com.example.running.domain.shoe.repository.ShoeRepository
 import com.example.running.domain.shoe.service.ShoeService
+import com.example.running.domain.shoe.service.dto.ShoeCreationDto
 import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.entity.UserConfiguration
 import com.example.running.domain.user.repository.QUserRepositoryImpl
@@ -104,6 +108,7 @@ class RunningAcceptanceDatabaseTest {
     private lateinit var queries: QRunningRecordRepositoryImpl
     private lateinit var imports: RunningImportService
     private lateinit var recordService: RunningRecordService
+    private lateinit var shoes: ShoeService
     private var userId: Long = 0
     private val notifications = mock(NotificationService::class.java)
     private val league = mock(LeagueService::class.java)
@@ -151,7 +156,9 @@ class RunningAcceptanceDatabaseTest {
             repositoryFactory.getRepository(UserPointRepository::class.java),
         )
         val validation = RunningValidationService()
-        recordService = RunningRecordService(records, mock(ShoeService::class.java), configurations, validation)
+        shoes = ShoeService(repositoryFactory.getRepository(ShoeRepository::class.java,
+            RepositoryFragments.just(QShoeRepositoryImpl(queryFactory))), configurations)
+        recordService = RunningRecordService(records, shoes, configurations, validation)
         val acceptance = RunningAcceptanceService(records, items, configurations, points,
             league, notifications, recordService, validation)
         // Use the production entry point's @Transactional metadata, not a test-only transaction around imports.
@@ -176,6 +183,55 @@ class RunningAcceptanceDatabaseTest {
     fun cleanup() {
         if (::factory.isInitialized) factory.destroy()
         if (::admin.isInitialized) admin.execute("DROP DATABASE IF EXISTS $database")
+    }
+
+    @Test
+    fun `concurrent main shoe registrations leave one main and a new start preserves the offline draft`() {
+        val starts = RunningStartService(shoes, recordService, configurations)
+        val draft = transaction.execute { starts.startRecord(userId, start).id }!!
+        val barrier = CyclicBarrier(2)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val registrations = listOf("one", "two").map { model ->
+                executor.submit<Long> {
+                    barrier.await(5, TimeUnit.SECONDS)
+                    transaction.execute { shoes.save(ShoeCreationDto(userId, "test", model, isMain = true)).id }!!
+                }
+            }
+            val registered = registrations.map { it.get(10, TimeUnit.SECONDS) }
+            val main = jdbc.queryForList("SELECT id FROM shoe WHERE user_id=? AND is_main=1", Long::class.java, userId).single()
+            assertTrue(main in registered)
+            val fresh = transaction.execute { starts.startRecord(userId, start.plusHours(1)).id }!!
+            assertEquals(main, jdbc.queryForObject("SELECT shoe_id FROM running_record WHERE id=?", Long::class.java, fresh))
+            assertEquals(false, jdbc.queryForObject("SELECT is_end FROM running_record WHERE id=?", Boolean::class.java, draft))
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `moving a completed run between shoes excludes pending and duplicate distances`() {
+        val old = Shoe(user = User(userId), brand = "test", model = "old", targetDistance = null, totalDistance = 500)
+        val next = Shoe(user = User(userId), brand = "test", model = "next", targetDistance = null)
+        transaction.executeWithoutResult {
+            em.persist(old)
+            em.persist(next)
+            val user = em.getReference(User::class.java, userId)
+            fun completed(shoe: Shoe, distance: Int, status: RunningAcceptanceStatus) =
+                RunningRecord(user = user, shoe = shoe, distance = distance, startDatetime = start,
+                    endDatetime = start.plusMinutes(5), durationSec = 300).apply {
+                    finishAcceptance(status, status == RunningAcceptanceStatus.ACCEPTED)
+                }.also(em::persist)
+            val moving = completed(old, 500, RunningAcceptanceStatus.ACCEPTED)
+            completed(next, 700, RunningAcceptanceStatus.ACCEPTED)
+            em.persist(RunningRecord(user = user, shoe = next, distance = 900))
+            completed(old, 200, RunningAcceptanceStatus.DUPLICATE)
+            em.flush()
+            em.clear()
+            recordService.updateShoe(userId, moving.id, next.id)
+        }
+        assertEquals(listOf(0, 1200), jdbc.queryForList(
+            "SELECT total_distance FROM shoe WHERE user_id=? ORDER BY id", Int::class.java, userId))
     }
 
     @Test
@@ -240,6 +296,23 @@ class RunningAcceptanceDatabaseTest {
             jdbc.queryForObject("SELECT start_datetime FROM running_record_item", LocalDateTime::class.java))
         assertEquals(LocalDateTime.parse("2026-10-24T12:00:10"),
             jdbc.queryForObject("SELECT end_datetime FROM running_record_item", LocalDateTime::class.java))
+    }
+
+    @Test
+    fun `Health identity survives Garmin promotion and a nonoverlapping time correction`() {
+        fun health(at: OffsetDateTime) = ImportRunningBatchRequest(listOf(ImportRunningRecordRequest(
+            externalId = "original-health", distance = 1000, durationSec = 600,
+            startTimestamp = at.toEpochSecond(), endTimestamp = at.plusMinutes(10).toEpochSecond(),
+            recordingMethod = "RECORDED", sourceBundleId = "com.garmin.android.apps.connectmobile",
+        )))
+        assertEquals(10, imports.importBatch(userId, health(start), receipt).awardedPoint)
+        assertEquals(1, imports.importGarmin(userId, batch("primary-garmin"), start.minusDays(1), false, receipt).updatedCount)
+        val corrected = imports.importBatch(userId, health(start.plusHours(1)), receipt)
+        assertEquals(1, corrected.duplicateCount)
+        assertEquals(0, corrected.awardedPoint)
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_point_history", Int::class.java))
+        assertEquals(1000L, leagueDistance())
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM running_record WHERE is_statistic_included = 1", Int::class.java))
     }
 
     @Test

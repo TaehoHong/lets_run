@@ -33,11 +33,13 @@ class ShoeController(private val shoeService: ShoeService) {
     @GetMapping
     fun getAll(@RequestParam(required = false) cursor: Long?,
                @RequestParam(required = false) isEnabled: Boolean?,
-               @RequestParam(defaultValue = "10") size: Int
+               @RequestParam(defaultValue = "10") size: Int,
+               @RequestParam(defaultValue = "false") paged: Boolean
     ): CursorResult<ShoeResponse> {
 
         return authenticateWithUser { userId ->
-            shoeService.getShoeDtoCursor(userId, isEnabled, cursor, size)
+            // Older clients send size but never request the following page.
+            shoeService.getShoeDtoCursor(userId, isEnabled, cursor, size.takeIf { paged })
                 .of { ShoeResponse(it) }
         }
     }

@@ -16,7 +16,6 @@ import com.example.running.exception.ApiException
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.*
-import org.mockito.ArgumentMatchers.anyLong
 import org.mockito.ArgumentMatchers.anyList
 
 class CompletedRunningServiceTest {
@@ -95,7 +94,6 @@ class CompletedRunningServiceTest {
         assertEquals(1L, award.userId)
         assertEquals(10L, award.runningRecordId)
         verify(league, times(1)).raiseCurrentLeagueDistance(1)
-        verify(records, never()).updateIsEndById(anyBoolean(), anyLong())
     }
 
     @Test

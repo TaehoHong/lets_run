@@ -8,6 +8,7 @@ import com.example.running.domain.avatar.repository.ItemRepository
 import com.example.running.domain.avatar.service.dto.ItemDto
 import com.example.running.domain.common.dto.CursorResult
 import com.example.running.exception.ApiException
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -17,6 +18,7 @@ class ItemService(
     private val itemRepository: ItemRepository,
     private val catalogRepository: ItemCatalogRepository,
 ) {
+    private val log = KotlinLogging.logger {}
 
     @Transactional(readOnly = true)
     fun getItemDtoPage(userId: Long, itemSearchRequest: ItemSearchRequest): CursorResult<ItemDto> {
@@ -45,8 +47,14 @@ class ItemService(
     }
 
     @Transactional(readOnly = true)
-    fun getAllByIds(ids: List<Long>): List<Item> {
-        return itemRepository.findAllById(ids)
+    fun getPurchasableItems(ids: List<Long>): List<Item> {
+        val requested = ids.toSet()
+        if (requested.isEmpty()) throw ApiException("구매할 아이템이 없습니다.", HttpStatus.BAD_REQUEST)
+        val items = itemRepository.findActiveForPurchase(requested)
+        if (items.map { it.id }.toSet() != requested) {
+            throw ApiException("구매할 수 없는 아이템입니다.", HttpStatus.BAD_REQUEST)
+        }
+        return items
     }
 
     @Transactional(readOnly = true)
@@ -54,7 +62,14 @@ class ItemService(
         return itemRepository.findAllItemTypeIdByIdIn(ids)
     }
 
-    fun getAllByNames(names: List<String>): List<Item> {
-        return itemRepository.findAllByNameIn(names)
+    fun getDefaultItems(): List<Item> {
+        val candidates = itemRepository.findActiveDefaults().groupBy { it.itemType.id.toInt() }
+        val legacy = mapOf(1 to "Normal_Hair9", 2 to "New_Cloth_10", 3 to "New_Pant_02")
+        return (legacy.keys + candidates.keys).mapNotNull { type ->
+            val items = candidates[type].orEmpty()
+            items.singleOrNull() ?: items.singleOrNull { it.name == legacy[type] }.also { chosen ->
+                log.warn { "Default equipment for type $type has ${items.size} active candidates, selected id=${chosen?.id}" }
+            }
+        }
     }
 }

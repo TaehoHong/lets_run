@@ -14,7 +14,6 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.util.LinkedMultiValueMap
-import org.springframework.web.reactive.function.client.WebClientResponseException
 
 @Service
 class OAuthService(
@@ -30,50 +29,27 @@ class OAuthService(
      * OAuth 로그인 처리
      * @return 계정 정보와 refresh token을 포함한 결과
      */
-    fun getOAuthLoginResult(accountType: AccountTypeName, code: String): OAuthLoginResultDto {
-        val oAuthTokenDto = requestToken(accountType, code)
-        val content = tokenService.decodeTokenPayload(oAuthTokenDto.idToken)
+    fun getOAuthLoginResult(accountType: AccountTypeName, code: String): OAuthLoginResultDto = try {
+        val token = requestToken(accountType, code)
+        val content = tokenService.decodeTokenPayload(token.idToken)
         val accountInfo = objectMapper.readValue(content, OAuthAccountInfoDto::class.java)
-
-        return OAuthLoginResultDto(
-            accountInfo = accountInfo,
-            refreshToken = oAuthTokenDto.refreshToken
-        )
+        OAuthLoginResultDto(accountInfo = accountInfo, refreshToken = token.refreshToken)
+    } catch (exception: Exception) {
+        // Provider and decoder errors may contain the authorization code or token response.
+        log.error { "OAuth login failed (${exception.javaClass.simpleName})" }
+        throw IllegalStateException("OAuth login failed")
     }
 
     private fun requestToken(accountType: AccountTypeName, code: String): OAuthTokenDto {
-
         val (tokenUrl, _) = getURL(accountType)
         val (clientId, clientSecret) = getCredential(accountType)
-
-        return LinkedMultiValueMap<String, String>()
-            .also {
-                it["client_id"] = clientId
-                it["client_secret"] = clientSecret
-                it["grant_type"] = GRANT_TYPE
-                it["code"] = code //URLEncoder().encode(code, Charset.forName("UTF-8"))
-            }.runCatching {
-                WebClientUtils.postRequest(
-                    url = tokenUrl,
-                    queryParams = this
-                )
-            }.onSuccess {
-                log.debug { "token response : $it" }
-            }.onFailure { exception ->
-                when (exception) {
-                    is WebClientResponseException -> {
-                        log.error { "request error occur ${exception.responseBodyAsString}" }
-                        throw exception
-                    }
-
-                    else -> {
-                        throw exception
-                    }
-                }
-            }.getOrNull()
-            .let {
-                this.objectMapper.readValue(it, OAuthTokenDto::class.java)
-            }
+        val form = LinkedMultiValueMap<String, String>().apply {
+            add("client_id", clientId)
+            add("client_secret", clientSecret)
+            add("grant_type", GRANT_TYPE)
+            add("code", code)
+        }
+        return objectMapper.readValue(WebClientUtils.postForm(tokenUrl, form), OAuthTokenDto::class.java)
     }
 
     private fun getURL(accountType: AccountTypeName): OAuthUrl {

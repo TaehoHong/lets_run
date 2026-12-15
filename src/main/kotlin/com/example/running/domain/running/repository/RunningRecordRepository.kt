@@ -5,7 +5,10 @@ import com.example.running.domain.running.entity.QRunningRecord.Companion.runnin
 import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.enums.RunningAcceptanceStatus
 import com.example.running.domain.running.enums.RunningRecordSource
+import com.example.running.domain.running.service.dto.RunAnalysisFilter
+import com.example.running.domain.shoe.entity.QShoe.Companion.shoe
 import com.querydsl.core.BooleanBuilder
+import com.querydsl.core.types.Projections
 import com.querydsl.core.types.dsl.Expressions
 import com.querydsl.jpa.impl.JPAQueryFactory
 import jakarta.persistence.LockModeType
@@ -14,6 +17,7 @@ import org.springframework.data.jpa.repository.Query
 import org.springframework.data.jpa.repository.Lock
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 @Repository
 interface RunningRecordRepository : JpaRepository<RunningRecord, Long>, QRunningRecordRepository {
@@ -41,16 +45,23 @@ interface RunningRecordRepository : JpaRepository<RunningRecord, Long>, QRunning
 }
 
 interface QRunningRecordRepository {
-    fun updateIsEndById(isEnd: Boolean, id: Long)
-    fun getAllByUserIdAndEndDatetimeBetween(
+    fun getAllByUserIdAndStartDatetimeBetween(
         userId: Long,
         start: OffsetDateTime,
         end: OffsetDateTime
     ): List<RunningRecord>
 
     fun findAllByCursor(userId: Long, request: RunningRecordSearchRequest): List<RunningRecord>
+    fun findAnalysisRows(
+        memberId: Long,
+        sources: Set<RunningRecordSource>,
+        limit: Int,
+        filter: RunAnalysisFilter? = null,
+        after: RunAnalysisPosition? = null,
+        ids: Set<Long>? = null,
+    ): List<RunAnalysisRow>
     fun existsByCursor(userId: Long, cursor: Long?, request: RunningRecordSearchRequest): Boolean
-    fun findAllDistanceByShoeId(shoeId: Long): List<Int>
+    fun sumDistanceByShoeId(shoeId: Long): Long
     fun findOverlapCandidates(userId: Long, start: OffsetDateTime, end: OffsetDateTime): List<RunningRecord>
     fun markPointAwardedIfEligible(userId: Long, runningRecordId: Long): Boolean
     fun sumIncludedDistanceByUserIdAndEndDatetimeBetween(
@@ -66,27 +77,14 @@ class QRunningRecordRepositoryImpl(
     private val queryFactory: JPAQueryFactory
 ) : QRunningRecordRepository {
 
-    override fun updateIsEndById(isEnd: Boolean, id: Long) {
-        queryFactory.update(runningRecord)
-            .set(runningRecord.isEnd, isEnd)
-            .where(
-                runningRecord.id.eq(id),
-                runningRecord.isEnd.ne(false)
-            )
-            .execute()
-    }
-
-    override fun getAllByUserIdAndEndDatetimeBetween(
+    override fun getAllByUserIdAndStartDatetimeBetween(
         userId: Long,
         start: OffsetDateTime,
         end: OffsetDateTime
     ): List<RunningRecord> {
         return queryFactory.selectFrom(runningRecord)
             .where(
-                runningRecord.user.id.eq(userId),
-                runningRecord.isStatisticIncluded.isTrue,
-                runningRecord.isEnd.isTrue,
-//                runningRecord.startDatetime.between(start, end)
+                runningRecord.finishedFor(userId),
                 runningRecord.startDatetime.between(start, end)
             ).fetch()
     }
@@ -112,10 +110,7 @@ class QRunningRecordRepositoryImpl(
     }
 
     private fun getBooleanBuilder(userId: Long, cursor: Long?, request: RunningRecordSearchRequest): BooleanBuilder {
-        val booleanBuilder = BooleanBuilder()
-            .and(runningRecord.user.id.eq(userId))
-            .and(runningRecord.isStatisticIncluded.isTrue)
-            .and(runningRecord.isEnd.isTrue)
+        val booleanBuilder = BooleanBuilder(runningRecord.finishedFor(userId))
 
         if (cursor != null) {
             booleanBuilder.and(runningRecord.id.lt(cursor))
@@ -132,14 +127,51 @@ class QRunningRecordRepositoryImpl(
         return booleanBuilder
     }
 
-    override fun findAllDistanceByShoeId(shoeId: Long): List<Int> {
-        return queryFactory.select(runningRecord.distance)
+    override fun findAnalysisRows(
+        memberId: Long,
+        sources: Set<RunningRecordSource>,
+        limit: Int,
+        filter: RunAnalysisFilter?,
+        after: RunAnalysisPosition?,
+        ids: Set<Long>?,
+    ): List<RunAnalysisRow> {
+        if (sources.none { it in analysisSources } || ids?.isEmpty() == true) return emptyList()
+
+        val method = runningRecord.analysisRecordingMethod()
+        val conditions = BooleanBuilder(runningRecord.visibleForAnalysis(memberId, sources))
+        ids?.let { conditions.and(runningRecord.id.`in`(it)) }
+        after?.let {
+            conditions.and(runningRecord.startDatetime.lt(it.startedAt).or(
+                runningRecord.startDatetime.eq(it.startedAt).and(runningRecord.id.lt(it.runId)),
+            ))
+        }
+        if (filter != null) {
+            val start = filter.from.atStartOfDay(filter.timeZone).withZoneSameInstant(ZoneOffset.UTC).toOffsetDateTime()
+            val end = filter.toExclusive.atStartOfDay(filter.timeZone).withZoneSameInstant(ZoneOffset.UTC).toOffsetDateTime()
+            conditions.and(runningRecord.startDatetime.goe(start)).and(runningRecord.startDatetime.lt(end))
+        }
+
+        return queryFactory.select(Projections.constructor(
+            RunAnalysisRow::class.java, runningRecord.id, runningRecord.startDatetime,
+            runningRecord.distance, runningRecord.durationSec, runningRecord.heartRate, runningRecord.cadence,
+            runningRecord.source, method, shoe.id,
+        )).from(runningRecord)
+            .leftJoin(runningRecord.shoe, shoe).on(shoe.user.id.eq(memberId))
+            .where(conditions)
+            .orderBy(runningRecord.startDatetime.desc(), runningRecord.id.desc())
+            .limit(limit.toLong())
+            .setHint("jakarta.persistence.query.timeout", ANALYSIS_QUERY_TIMEOUT_MS)
+            .fetch()
+    }
+
+    override fun sumDistanceByShoeId(shoeId: Long): Long {
+        return queryFactory.select(runningRecord.distance.sumLong())
             .from(runningRecord)
             .where(
                 runningRecord.shoe.id.eq(shoeId),
                 runningRecord.isEnd.isTrue,
                 runningRecord.isStatisticIncluded.isTrue
-            ).fetch()
+            ).fetchOne() ?: 0L
     }
 
     override fun findOverlapCandidates(userId: Long, start: OffsetDateTime, end: OffsetDateTime): List<RunningRecord> {

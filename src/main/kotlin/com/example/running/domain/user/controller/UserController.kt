@@ -76,19 +76,14 @@ class UserController(
         @RequestPart(required = false) profileImage: MultipartFile?
     ): ProfileResponse {
         return authenticateWithUser { userId ->
-            // 이미지 업로드 (있는 경우)
-            val profileImageUrl = profileImage?.let { file ->
-                // 기존 이미지 삭제
-                val currentUser = userService.getById(userId)
-                currentUser.profileImageUrl?.let { oldUrl ->
-                    s3Service.deleteProfileImage(oldUrl)
-                }
-                // 새 이미지 업로드
-                s3Service.uploadProfileImage(userId, file)
+            val uploaded = profileImage?.let { s3Service.uploadProfileImage(userId, it) }
+            val (updatedUser, previous) = try {
+                userService.updateProfile(userId, nickname, uploaded)
+            } catch (error: Exception) {
+                uploaded?.let(s3Service::deleteProfileImage)
+                throw error
             }
-
-            // 프로필 업데이트
-            val updatedUser = userService.updateProfile(userId, nickname, profileImageUrl)
+            previous?.let(s3Service::deleteProfileImage)
 
             ProfileResponse(
                 id = updatedUser.id,
@@ -101,14 +96,8 @@ class UserController(
     @Operation(summary = "회원 탈퇴", description = "회원 탈퇴를 진행합니다. 개인정보는 익명화 처리됩니다.")
     @DeleteMapping("/me")
     fun withdraw() {
-        return authenticateWithUser { userId ->
-            // 기존 프로필 이미지 삭제
-            val currentUser = userService.getById(userId)
-            currentUser.profileImageUrl?.let { imageUrl ->
-                s3Service.deleteProfileImage(imageUrl)
-            }
-            // 회원 탈퇴 처리
-            userService.withdraw(userId)
+        authenticateWithUser { userId ->
+            userService.withdraw(userId)?.let(s3Service::deleteProfileImage)
         }
     }
 }

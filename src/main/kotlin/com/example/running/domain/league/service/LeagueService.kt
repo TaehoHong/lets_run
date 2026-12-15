@@ -1,6 +1,9 @@
 package com.example.running.domain.league.service
 
+import com.example.running.domain.common.dto.CursorResult
 import com.example.running.domain.league.entity.LeagueParticipant
+import com.example.running.domain.league.entity.LeagueSession
+import com.example.running.domain.user.entity.User
 import com.example.running.domain.league.enums.LeagueTierType
 import com.example.running.domain.league.enums.PromotionStatus
 import com.example.running.domain.league.repository.LeagueParticipantRepository
@@ -50,8 +53,8 @@ class LeagueService(
             myRank = myRank,
             totalParticipants = totalParticipants,
             myDistance = participant.totalDistance,
-            promotionCutRank = CurrentLeagueDto.calculatePromotionCutRank(totalParticipants),
-            relegationCutRank = CurrentLeagueDto.calculateRelegationCutRank(totalParticipants, tierType),
+            promotionCutRank = LeagueRankPolicy.lastPromotionRank(totalParticipants),
+            relegationCutRank = LeagueRankPolicy.firstRelegationRank(totalParticipants, tierType),
             remainingDays = leagueSessionService.calculateRemainingDays(session.endDatetime),
             seasonEndDatetime = session.endDatetime,
             participants = rankedParticipants
@@ -75,12 +78,7 @@ class LeagueService(
         val user = userRepository.findById(userId)
             .orElseThrow { RuntimeException("유저를 찾을 수 없습니다: $userId") }
 
-        // 유저 리그 정보 조회 또는 생성 (먼저 실행하여 티어 정보 획득)
-        val userLeagueInfo = userLeagueInfoService.getOrCreateUserLeagueInfo(user)
-
-        // 사용자의 현재 티어에 맞는 세션 조회 또는 생성
-        val tierType = LeagueTierType.fromId(userLeagueInfo.currentTier.id)
-        val session = leagueSessionService.getOrCreateActiveSeasonByTier(tierType)
+        val session = currentSession(user)
 
         // 이미 참가 중인지 확인
         val existingParticipant = leagueParticipantService.getCurrentParticipant(userId)
@@ -98,9 +96,7 @@ class LeagueService(
     fun raiseCurrentLeagueDistance(userId: Long): Boolean {
         val user = userRepository.findById(userId)
             .orElseThrow { RuntimeException("유저를 찾을 수 없습니다: $userId") }
-        val userLeagueInfo = userLeagueInfoService.getOrCreateUserLeagueInfo(user)
-        val tierType = LeagueTierType.fromId(userLeagueInfo.currentTier.id)
-        val session = leagueSessionService.getOrCreateActiveSeasonByTier(tierType)
+        val session = currentSession(user)
 
         val totalDistance = runningRecordRepository.sumIncludedDistanceByUserIdAndEndDatetimeBetween(
             userId = userId,
@@ -110,6 +106,15 @@ class LeagueService(
         if (totalDistance <= 0) return false
 
         return leagueParticipantService.raiseDistance(session, user, totalDistance)
+    }
+
+    private fun currentSession(user: User): LeagueSession {
+        val info = userLeagueInfoService.getUserLeagueInfo(user.id)
+        val tier = info?.let { LeagueTierType.fromId(it.currentTier.id) } ?: LeagueTierType.BRONZE
+        // Resolve the session before a new league profile takes a shared FK lock on the tier.
+        val session = leagueSessionService.getOrCreateActiveSeasonByTier(tier)
+        if (info == null) userLeagueInfoService.ensureProfile(user.id)
+        return session
     }
 
     /**
@@ -197,16 +202,14 @@ class LeagueService(
      * 리그 히스토리 조회 (종료된 시즌)
      */
     @Transactional(readOnly = true)
-    fun getHistory(userId: Long, cursor: Long?, size: Int): Pair<List<LeagueHistoryDto>, List<Long>> {
+    fun getHistory(userId: Long, cursor: Long?, size: Int): CursorResult<LeagueHistoryDto> {
+        if (size < 1) throw ApiException("Invalid page size", HttpStatus.BAD_REQUEST)
         val participants = leagueParticipantRepository.findHistoryByUserId(userId, cursor, size)
-
-        val histories = participants.map { participant ->
-            val totalParticipants = leagueParticipantService.countParticipants(participant.leagueSession.id)
-            LeagueHistoryDto.from(participant, totalParticipants)
+        val page = participants.take(size)
+        val counts = leagueParticipantRepository.countBySessionIds(page.map { it.leagueSession.id })
+        val histories = page.map { participant ->
+            LeagueHistoryDto.from(participant, counts.getValue(participant.leagueSession.id))
         }
-
-        val participantIds = participants.map { it.id }
-
-        return Pair(histories, participantIds)
+        return CursorResult(histories, histories.lastOrNull()?.id, participants.size > size)
     }
 }

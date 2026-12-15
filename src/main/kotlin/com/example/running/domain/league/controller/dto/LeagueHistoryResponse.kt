@@ -1,5 +1,6 @@
 package com.example.running.domain.league.controller.dto
 
+import com.example.running.domain.common.dto.CursorResult
 import com.example.running.domain.league.service.dto.LeagueHistoryDto
 
 /**
@@ -11,23 +12,11 @@ data class LeagueHistoryResponse(
     val hasMore: Boolean
 ) {
     companion object {
-        fun from(
-            histories: List<LeagueHistoryDto>,
-            participantIds: List<Long>,
-            size: Int
-        ): LeagueHistoryResponse {
-            val hasMore = histories.size > size
-            val items = histories.take(size)
-            val ids = participantIds.take(size)
-
-            return LeagueHistoryResponse(
-                histories = items.mapIndexed { index, dto ->
-                    LeagueHistoryItemResponse.from(dto, ids.getOrNull(index))
-                },
-                nextCursor = if (hasMore) ids.lastOrNull() else null,
-                hasMore = hasMore
-            )
-        }
+        fun from(page: CursorResult<LeagueHistoryDto>) = LeagueHistoryResponse(
+            histories = page.content.map(LeagueHistoryItemResponse::from),
+            nextCursor = if (page.hasNext) page.cursor else null,
+            hasMore = page.hasNext
+        )
     }
 }
 
@@ -43,9 +32,9 @@ data class LeagueHistoryItemResponse(
     val promotionStatus: String?
 ) {
     companion object {
-        fun from(dto: LeagueHistoryDto, participantId: Long?): LeagueHistoryItemResponse {
+        fun from(dto: LeagueHistoryDto): LeagueHistoryItemResponse {
             return LeagueHistoryItemResponse(
-                id = participantId,
+                id = dto.id,
                 tier = dto.tier,
                 rank = dto.rank,
                 totalParticipants = dto.totalParticipants,

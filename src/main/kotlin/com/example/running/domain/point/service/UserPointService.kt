@@ -25,7 +25,7 @@ class UserPointService(
     @Transactional(propagation = Propagation.MANDATORY)
     fun verifyPoint(userId: Long, point: Long) {
         if (balanceForUpdate(userId).point < point) {
-            throw ApiException("포인트가 부족합니다.", HttpStatus.CONFLICT)
+            throw ApiException("포인트가 부족합니다.", HttpStatus.BAD_REQUEST)
         }
     }
 

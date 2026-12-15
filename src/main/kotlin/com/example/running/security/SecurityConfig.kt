@@ -1,5 +1,6 @@
 package com.example.running.security
 
+import com.example.running.mcp.config.McpEndpoints
 import com.example.running.security.filter.AuthenticationFilter
 import com.example.running.security.service.CustomAccessDeniedHandler
 import com.example.running.security.service.JwtAuthenticationEntryPoint
@@ -44,6 +45,10 @@ class SecurityConfig(
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/garmin/authorization").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/garmin/connection").authenticated()
 
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET, McpEndpoints.APP_AUTHORIZATION_REQUESTS, "/api/v1/mcp/connections").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.POST, McpEndpoints.APP_AUTHORIZATION_REQUESTS, McpEndpoints.APP_PREVIEW_CODE).authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/mcp/connections/*").authenticated()
+
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/users").permitAll()
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/users/me").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.PATCH, "/api/v1/users/me").authenticated()
@@ -57,6 +62,7 @@ class SecurityConfig(
                 authorizeHttpRequests.requestMatchers(HttpMethod.PATCH, "/api/v1/users/agreement").authenticated()
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/users/points").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/user-activity").authenticated()
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/oauth/*").permitAll()
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/auth/*").permitAll()
@@ -86,6 +92,7 @@ class SecurityConfig(
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/running/*/items").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/running/*/items").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/running/*/ownership").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/running/*").authenticated()
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/users/points/histories").authenticated()

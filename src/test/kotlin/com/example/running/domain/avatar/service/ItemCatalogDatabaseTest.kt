@@ -24,9 +24,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Reads only the local V1.13.2 catalog fixture. Performs no schema or fixture writes. */
+/** Reads the V1.13.2 catalog. The existing local fixture is always read-only. */
 @EnabledIfEnvironmentVariable(
-    named = "ITEM_CATALOG_TEST_DB_URL", matches = "jdbc:mariadb://127\\.0\\.0\\.1:(3395|13397)/running",
+    named = "ITEM_CATALOG_TEST_DB_URL", matches = "jdbc:mariadb://127[.]0[.]0[.]1:(3395/running|[0-9]+/test_avatar)",
 )
 class ItemCatalogDatabaseTest {
     private var split = false
@@ -36,7 +36,10 @@ class ItemCatalogDatabaseTest {
 
     @BeforeEach
     fun setup() {
-        val source = DriverManagerDataSource(
+        val source = if (System.getenv("ITEM_CATALOG_TEST_DB_URL").endsWith("/test_avatar")) {
+            require(System.getenv("ITEM_CATALOG_TEST_DB_URL") == System.getenv("AVATAR_EQUIPMENT_TEST_DB_URL"))
+            IsolatedCatalogDatabase.source
+        } else DriverManagerDataSource(
             System.getenv("ITEM_CATALOG_TEST_DB_URL"),
             System.getenv("ITEM_CATALOG_TEST_DB_USERNAME") ?: "local",
             System.getenv("ITEM_CATALOG_TEST_DB_PASSWORD") ?: "",

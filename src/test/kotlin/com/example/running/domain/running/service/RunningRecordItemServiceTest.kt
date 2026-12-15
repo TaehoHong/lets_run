@@ -32,6 +32,13 @@ class RunningRecordItemServiceTest {
     }
 
     @Test
+    fun `identical items in one batch are stored once without collapsing different values at the same index`() {
+        allowOwner()
+        service.save(1, 10, listOf(item(), item(), item(11), item(11)))
+        assertEquals(listOf(10, 11), stored.map { it.distance })
+    }
+
+    @Test
     fun `replaying an acknowledged or response-lost batch preserves one stored segment`() {
         allowOwner()
         service.save(1, 10, listOf(item()))

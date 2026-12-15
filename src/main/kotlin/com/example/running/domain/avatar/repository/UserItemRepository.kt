@@ -4,17 +4,10 @@ import com.example.running.domain.avatar.entity.QUserItem.Companion.userItem
 import com.example.running.domain.avatar.entity.UserItem
 import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
-import org.springframework.data.jpa.repository.Query
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
 interface UserItemRepository: JpaRepository<UserItem, Long>, QUserItemRepository {
-    // The user row exists even before the first point credit. Lock before any consistent read.
-    @Query(
-        value = "SELECT u.id FROM user u LEFT JOIN user_point p ON p.user_id = u.id WHERE u.id = :userId FOR UPDATE",
-        nativeQuery = true
-    )
-    fun lockBuyer(userId: Long): Long?
 }
 interface QUserItemRepository {
     fun findAllItemIdByUserIdAndItemIds(userId: Long, itemIds: List<Long>): List<Long>

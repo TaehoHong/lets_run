@@ -83,8 +83,7 @@ class LeagueController(
         @RequestParam(defaultValue = "10") size: Int
     ): LeagueHistoryResponse {
         return authenticateWithUser { userId ->
-            val (histories, participantIds) = leagueService.getHistory(userId, cursor, size)
-            LeagueHistoryResponse.from(histories, participantIds, size)
+            LeagueHistoryResponse.from(leagueService.getHistory(userId, cursor, size))
         }
     }
 }

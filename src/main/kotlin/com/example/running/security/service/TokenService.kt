@@ -85,11 +85,7 @@ class TokenService(
             }.build()
 
     fun decodeTokenPayload(token: String): String? {
-        return token.split(".")[1]
-            .let {
-                log.info{"payload: $it"}
-                Base64UrlCodec().decodeToString(it)
-            }
+        return Base64UrlCodec().decodeToString(token.split(".")[1])
     }
 
     private fun getSecretKey() = Keys.hmacShaKeyFor(
@@ -141,6 +137,15 @@ class TokenService(
         val payload: Claims = getClaims(token).payload as Claims
 
         return payload.id
+    }
+
+    // Refresh JWTs always carry false, so only the verified agreed access claim can authorize MCP consent.
+    fun hasAgreedAccessClaims(tokenHeader: String): Boolean {
+        if (!tokenHeader.startsWith(JwtProperties.TOKEN_PREFIX)) return false
+        return runCatching {
+            val claims = getClaims(tokenHeader.removePrefix(JwtProperties.TOKEN_PREFIX)).payload as Claims
+            claims["isAgreedOnTerms"] == true
+        }.getOrDefault(false)
     }
 
     fun getEmail(token: String): String {

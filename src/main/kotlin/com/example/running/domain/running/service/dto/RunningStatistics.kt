@@ -26,7 +26,7 @@ class RunningStatistics(
         this.averageDistance = if (runningRecords.isNotEmpty()) {
             (this.totalDistance / runningRecords.size).toInt()
         } else 0
-        this.averagePaceSec = if (this.totalDistance > 0) this.totalDurationSec.toDouble() / this.totalDistance else 0.0
+        this.averagePaceSec = runningPace(this.totalDurationSec.toDouble(), this.totalDistance.toLong()) ?: 0.0
         this.runningCount = runningRecords.size
         this.chartData = makeChartData(runningRecords)
     }
@@ -58,7 +58,12 @@ data class RunningChartDto(
     fun addData(distance: Int, durationSec: Long): RunningChartDto {
         this.distance += distance
         this.durationSec += durationSec
-        this.paceSec = if (this.distance > 0) this.durationSec.toDouble() / this.distance else 0.0
+        this.paceSec = runningPace(this.durationSec.toDouble(), this.distance.toLong()) ?: 0.0
         return this
     }
 }
+
+internal const val METERS_PER_KILOMETER = 1_000
+
+internal fun runningPace(durationSec: Double, distanceMeters: Long, metersPerUnit: Int = 1): Double? =
+    if (distanceMeters > 0) durationSec * metersPerUnit / distanceMeters else null

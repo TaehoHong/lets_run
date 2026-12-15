@@ -23,31 +23,46 @@ if [[ ! -f "$NGINX_CONF" ]]; then
     exit 1
 fi
 
-if ! grep -Eq "proxy_pass http://127\\.0\\.0\\.1:(${BLUE_PORT}|${GREEN_PORT});" "$NGINX_CONF"; then
-    echo "Expected proxy_pass for port $BLUE_PORT or $GREEN_PORT in $NGINX_CONF" >&2
-    exit 1
-fi
-
-if grep -q "proxy_pass http://127.0.0.1:${GREEN_PORT};" "$NGINX_CONF"; then
+if grep -Fq "proxy_pass http://127.0.0.1:${GREEN_PORT};" "$NGINX_CONF"; then
+    if grep -Fq "proxy_pass http://127.0.0.1:${BLUE_PORT};" "$NGINX_CONF"; then
+        echo "Both upstream ports are configured. Check $NGINX_CONF before deploying." >&2
+        exit 1
+    fi
     active_color="green"
     active_port="$GREEN_PORT"
     next_color="blue"
     next_port="$BLUE_PORT"
-else
+elif grep -Fq "proxy_pass http://127.0.0.1:${BLUE_PORT};" "$NGINX_CONF"; then
     active_color="blue"
     active_port="$BLUE_PORT"
     next_color="green"
     next_port="$GREEN_PORT"
+else
+    echo "Expected proxy_pass for port $BLUE_PORT or $GREEN_PORT in $NGINX_CONF" >&2
+    exit 1
 fi
 
 active_container="running_back_${active_color}"
 next_container="running_back_${next_color}"
 image="running-back:${VERSION}"
 
+require_active() {
+    local actual
+    if ! actual=$(curl -k -fsS --max-time 10 https://127.0.0.1:12643/active-type) || [[ "$actual" != "$1" ]]; then
+        echo "Cannot confirm active upstream $1. Keeping both containers." >&2
+        exit 1
+    fi
+}
+
+set_upstream() {
+    sudo sed -i -E "s#proxy_pass http://127\\.0\\.0\\.1:(${BLUE_PORT}|${GREEN_PORT});#proxy_pass http://127.0.0.1:$1;#" "$NGINX_CONF"
+}
+
 echo "[1/6] Build image: $image"
 docker build --build-arg JAR_FILE=running-1.0.0.jar -t "$image" "$APP_DIR"
 
 echo "[2/6] Start $next_color container"
+require_active "$active_color"
 docker rm -f "$next_container" >/dev/null 2>&1 || true
 docker run -d \
     --name "$next_container" \
@@ -72,19 +87,25 @@ done
 if [[ "${health_ok:-false}" != "true" ]]; then
     echo "$next_color health check failed. Keeping $active_color active." >&2
     docker logs "$next_container" --tail 200 >&2 || true
+    require_active "$active_color"
     docker rm -f "$next_container" >/dev/null 2>&1 || true
     exit 1
 fi
 
 echo "[4/6] Switch Nginx to $next_color"
-sudo sed -i -E "s#proxy_pass http://127\\.0\\.0\\.1:(${BLUE_PORT}|${GREEN_PORT});#proxy_pass http://127.0.0.1:${next_port};#" "$NGINX_CONF"
+set_upstream "$next_port"
 if ! sudo nginx -t; then
     echo "Nginx config check failed. Rolling back proxy_pass." >&2
-    sudo sed -i -E "s#proxy_pass http://127\\.0\\.0\\.1:(${BLUE_PORT}|${GREEN_PORT});#proxy_pass http://127.0.0.1:${active_port};#" "$NGINX_CONF"
+    set_upstream "$active_port"
+    require_active "$active_color"
     docker rm -f "$next_container" >/dev/null 2>&1 || true
     exit 1
 fi
-sudo systemctl reload nginx
+if ! sudo systemctl reload nginx; then
+    set_upstream "$active_port"
+    echo "Nginx reload failed. Restored proxy_pass. Check the live upstream before retrying." >&2
+    exit 1
+fi
 
 echo "[5/6] Verify Nginx"
 for _ in $(seq 1 15); do
@@ -97,15 +118,17 @@ done
 
 if [[ "${nginx_ok:-false}" != "true" ]]; then
     echo "Nginx verification failed. Rolling back to $active_color." >&2
-    sudo sed -i -E "s#proxy_pass http://127\\.0\\.0\\.1:(${BLUE_PORT}|${GREEN_PORT});#proxy_pass http://127.0.0.1:${active_port};#" "$NGINX_CONF"
+    set_upstream "$active_port"
     sudo nginx -t
     sudo systemctl reload nginx
+    require_active "$active_color"
     docker rm -f "$next_container" >/dev/null 2>&1 || true
     exit 1
 fi
 
 echo "[6/6] Stop $active_color container after drain"
 sleep 30
+require_active "$next_color"
 docker stop --time 40 "$active_container" >/dev/null 2>&1 || true
 docker rm "$active_container" >/dev/null 2>&1 || true
 docker stop --time 40 running_back >/dev/null 2>&1 || true

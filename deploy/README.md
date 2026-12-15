@@ -28,3 +28,38 @@ SSH 계정에 기존 배포 스크립트를 sudo로 실행할 권한이 있어�
 Actions는 JAR 하나를 /home/taeho/app에 SCP로 전송한다. 업로드가 완료되면 임시 파일을 running-1.0.0.jar로 교체하고 SSH로 기존 blue-green-deploy.sh를 실행한다. 버전 인자는 실행 대상 커밋 SHA다. 과거 실행을 다시 실행하면 해당 커밋이 배포되므로 최신 배포는 새로 시작한다.
 
 서버 출력은 공개 로그 노출을 막기 위해 서버 홈의 deploy-<GitHub 실행 ID>.log에 남긴다. Dockerfile, 환경 파일, 배포 스크립트, 상태 확인과 복구는 서버에서 관리한다. 저장소의 스크립트 변경은 서버에 자동 반영되지 않는다.
+
+## 전환 실패 후 재시도
+
+서버의 실제 스크립트와 [참고본](blue-green-deploy.sh)을 대조한다. 참고본은 Nginx 재적용 명령이 실패하면 파일의 이전 포트를 복원하고 두 컨테이너를 남긴다. 재시도 전 로컬 HTTPS 12643의 `/active-type` 응답이 설정 파일의 모든 서비스 포트와 일치하는지 확인한다. blue는 12642, green은 12644다. 응답이 없거나 서로 다르면 배포를 중단하고 실행 중인 서비스와 설정부터 대조한다.
+
+## 알림 복구 전 확인
+
+알림 작업자를 중지하고 이전 서버로 복귀하는 경우 알림 테이블을 유지할 수 있다. [알림 전체 제거 SQL](rollback-notifications.sql)은 V1.6.0에서 추가한 스키마를 수동으로 제거하는 용도다. 회귀 테스트의 대상은 도감이 없는 V1.11.0 부분 스키마다. ticket 시각만 되돌리는 [별도 절차](rollback-notification-ticket-time.sql)와 구분한다.
+
+**V1.13.0 이상에서는 전체 제거 SQL을 실행하지 않는다.** 도감의 item_translation이 공용 language 테이블을 참조한다. 앞선 삭제는 이미 확정되므로 마지막 단계의 외래키 오류로 되돌릴 수 없다.
+
+이전 버전에서도 첫 삭제 전에 실제 Flyway 버전, 대상 테이블과 열, information_schema.KEY_COLUMN_USAGE의 참조 관계와 복원 가능한 백업을 확인한다. 제거 대상 밖의 참조가 남거나, 일부만 적용됐거나, 버전과 의존성을 확인할 수 없으면 중단한다. 데이터 삭제에는 별도 승인이 필요하다.
+
+대상 DB를 선택하고 `SELECT DATABASE()`로 이름을 확인한다. 아래 조회 결과가 한 행이라도 있으면 첫 삭제 전에 중단한다. 결과가 비어도 조회 계정의 메타데이터 접근 범위와 위의 버전·백업 조건을 확인해야 한다.
+
+```sql
+WITH targets AS (
+    SELECT 'notification_push' AS name UNION ALL SELECT 'notification_translation'
+    UNION ALL SELECT 'notification' UNION ALL SELECT 'notice_translation'
+    UNION ALL SELECT 'notice' UNION ALL SELECT 'user_device'
+    UNION ALL SELECT 'user_running_reminder_state' UNION ALL SELECT 'user_notification_configuration'
+    UNION ALL SELECT 'language'
+)
+SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, CONSTRAINT_NAME, REFERENCED_TABLE_NAME
+FROM information_schema.KEY_COLUMN_USAGE
+WHERE REFERENCED_TABLE_SCHEMA = DATABASE()
+  AND (REFERENCED_TABLE_NAME IN (SELECT name FROM targets)
+       OR (REFERENCED_TABLE_NAME = 'user_configuration' AND REFERENCED_COLUMN_NAME = 'language_id'))
+  AND NOT (TABLE_SCHEMA = DATABASE() AND (
+       TABLE_NAME IN (SELECT name FROM targets)
+       OR (TABLE_NAME = 'user_configuration' AND COLUMN_NAME = 'language_id'
+           AND CONSTRAINT_NAME = 'fk__user_configuration__language'
+           AND REFERENCED_TABLE_NAME = 'language')
+  ));
+```

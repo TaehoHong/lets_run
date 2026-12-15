@@ -23,6 +23,54 @@ import java.time.OffsetDateTime
 
 class RunningImportServiceGpsTest {
     @Test
+    fun `a sensor update keeps the measured route across new splits without awarding points again`() {
+        val records = mock(RunningRecordRepository::class.java)
+        val items = mock(RunningRecordItemRepository::class.java)
+        val configuration = mock(UserConfigurationService::class.java)
+        val service = RunningImportService(records, items, configuration, mock(RunningAcceptanceService::class.java),
+            RunningValidationService(), mock(RunningRecordService::class.java), mock(NotificationService::class.java))
+        `when`(configuration.getOrCreateForUpdate(1)).thenReturn(UserConfiguration(1, true))
+        val originalStart = OffsetDateTime.parse("2026-10-01T00:00:00Z")
+        val existing = RunningRecord(id = 10, user = User(id = 1), source = RunningRecordSource.HEALTH,
+            originalStartDatetime = originalStart, originalEndDatetime = originalStart.plusSeconds(290),
+            pointAwarded = true, leagueDistanceOverride = 950)
+        `when`(records.findByUserIdAndSourceAndExternalId(1, RunningRecordSource.HEALTH, "route")).thenReturn(existing)
+        var saved: List<RunningRecordItem> = emptyList()
+        doAnswer { call -> saved = call.getArgument(0); null }.`when`(items).saveInBatch(anyList())
+        doAnswer { saved = emptyList(); null }.`when`(items).deleteAllByRunningRecord_Id(10)
+        `when`(items.findRouteSegments(10)).thenAnswer { saved.mapNotNull { it.gpsPointsJson } }
+        val start = originalStart.toEpochSecond()
+        val points = listOf(149999L, 150000L, 300999L).map {
+            RunningRecordItemGpsPointDto(37.0, 127.0, start * 1000 + it, 3.0, 5.0, 2.0)
+        }
+        fun update(vararg segments: ImportRunningRecordItemRequest) = service.importBatch(1,
+            ImportRunningBatchRequest(listOf(ImportRunningRecordRequest("route", 1000, 300,
+                startTimestamp = start, endTimestamp = start + 300, items = segments.toList()))))
+        fun route() = saved.map { RunningRecordItemGpsCodec.decode(it.gpsPointsJson) }
+        update(ImportRunningRecordItemRequest(1000, 300, orderIndex = 0, startTimestamp = start,
+            endTimestamp = start + 300, gpsPoints = points))
+        val original = route().single()
+        assertEquals(points.map { it.timestampMs }, original.map { it.timestampMs })
+        update()
+        assertEquals(original, route().single())
+        val result = update(
+            ImportRunningRecordItemRequest(500, 150, 160, 130, orderIndex = 0, startTimestamp = start, endTimestamp = start + 150),
+            ImportRunningRecordItemRequest(500, 150, 180, 150, orderIndex = 1, startTimestamp = start + 150, endTimestamp = start + 300)
+        )
+        assertEquals(listOf(original.take(1), original.drop(1)), route())
+        assertEquals(listOf<Short>(130, 150), saved.map { it.heartRate })
+        assertEquals(0, result.awardedPoint)
+        assertEquals(true, existing.pointAwarded)
+        assertEquals(950, existing.leagueDistanceOverride)
+        assertEquals(originalStart.plusSeconds(290), existing.originalEndDatetime)
+        update(ImportRunningRecordItemRequest(500, 150, orderIndex = 0, startTimestamp = start, endTimestamp = start + 150))
+        assertEquals(original, route().flatten(), "a shorter interval cannot discard out-of-range coordinates")
+        update(ImportRunningRecordItemRequest(1000, 300, orderIndex = 0, startTimestamp = start,
+            endTimestamp = start + 300, gpsPoints = points.takeLast(1)))
+        assertEquals(original.takeLast(1), route().single(), "a newly measured route replaces the old route")
+    }
+
+    @Test
     fun `health import persists multiple measured intervals without duplicating rewards`() {
         val records = mock(RunningRecordRepository::class.java)
         val items = mock(RunningRecordItemRepository::class.java)

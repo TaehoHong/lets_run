@@ -48,16 +48,9 @@ class AvatarController(
     @PutMapping("/{id}/hair-color")
     fun updateHairColor(@PathVariable id: Long, @RequestBody hairColor: String): AvatarResponse {
 
-        avatarService.verifyAvatarExists(
-            userId = JwtPayloadParser.getUserId(),
-            avatarId = id
-        )
-
-        avatarService.updateHairColor(id, hairColor)
-
-        return AvatarResponse(
-            avatarService.getMainAvatar(JwtPayloadParser.getUserId())
-        )
+        return authenticateWithUser { userId ->
+            AvatarResponse(avatarService.updateHairColor(userId, id, hairColor))
+        }
     }
 
     @DeleteMapping("/{id}/items/{itemId}")

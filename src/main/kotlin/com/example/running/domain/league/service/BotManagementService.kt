@@ -78,7 +78,10 @@ class BotManagementService(
         val botsToAdd = (targetBotCount - currentBots).coerceAtLeast(0)
 
         if (botsToAdd > 0) {
-            injectBots(leagueSession, botsToAdd, LeagueTierType.fromId(leagueSession.tier.id), elapsedHours)
+            val currentPacers = before.entries.count { it.isBot && it.botType == BotType.PACER }
+            val targetPacers = BotType.calculateDistribution(targetBotCount).first
+            val pacersToAdd = (targetPacers - currentPacers).coerceIn(0, botsToAdd)
+            injectBots(leagueSession, pacersToAdd, botsToAdd - pacersToAdd, before.tier, elapsedHours)
             rankChanges.publishDrops(before)
             logger.info { "그룹 ${leagueSession.id} (${LeagueTierType.fromId(leagueSession.tier.id)}): 봇 ${botsToAdd}명 투입 (현재 ${currentBots} → ${currentBots + botsToAdd}, 목표 $totalBotsNeeded, 경과 ${String.format("%.1f", elapsedHours)}시간)" }
         }
@@ -111,14 +114,13 @@ class BotManagementService(
      */
     private fun injectBots(
         session: LeagueSession,
-        count: Int,
+        pacerCount: Int,
+        competitorCount: Int,
         tierType: LeagueTierType,
         elapsedHours: Double
     ) {
         val targetDistance = BotBalancePolicy.targetDistanceForTier(tierType)
         val promotionCutDistance = BotBalancePolicy.promotionCutDistance(targetDistance)
-
-        val (pacerCount, competitorCount) = BotType.calculateDistribution(count)
 
         // PACER 봇 추가
         repeat(pacerCount) {
@@ -149,7 +151,7 @@ class BotManagementService(
      */
     private fun calculateInitialBotDistance(finalDistance: Long, elapsedHours: Double): Long {
         val progressRange = BotBalancePolicy.progressRangeForElapsedHours(elapsedHours)
-        val progress = Random.nextDouble(progressRange.first / 100.0, progressRange.last / 100.0)
+        val progress = BotBalancePolicy.progress(progressRange)
 
         return (finalDistance * progress).toLong()
     }
@@ -169,8 +171,6 @@ class BotManagementService(
         val now = OffsetDateTime.now(UTC)
         val updateWindow = BotBalancePolicy.dailyUpdateWindow(now)
         val progressRange = updateWindow.progressRange
-        val minProgress = progressRange.first / 100.0
-        val maxProgress = progressRange.last / 100.0
 
         // 해당 슬롯에서 오늘 아직 업데이트되지 않은 봇만 조회
         val botsToUpdate = leagueParticipantRepository.findBotsToUpdateBySlot(
@@ -192,7 +192,7 @@ class BotManagementService(
             val promotionCutDistance = BotBalancePolicy.promotionCutDistance(targetDistance)
 
             val finalDistance = calculateBotFinalDistance(bot.botType, targetDistance, promotionCutDistance)
-            val progress = Random.nextDouble(minProgress, maxProgress)
+            val progress = BotBalancePolicy.progress(progressRange)
             val newDistance = (finalDistance * progress).toLong()
 
             bot.updateBotDistance(newDistance, updateWindow.today)

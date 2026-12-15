@@ -1,5 +1,7 @@
 package com.example.running.domain.avatar.service
 
+import com.example.running.domain.activitylog.model.ActivityLogType
+import com.example.running.domain.activitylog.aspect.RecordActivityLog
 import com.example.running.domain.avatar.entity.Avatar
 import com.example.running.domain.avatar.repository.AvatarRepository
 import com.example.running.domain.avatar.service.dto.AvatarDto
@@ -24,15 +26,16 @@ class AvatarService(
             }
     }
 
+    @Transactional(readOnly = true)
     fun getMainAvatar(userId: Long): AvatarDto {
         val avatar = avatarRepository.findByUserIdAndIsMain(userId, true)
-            ?: run { saveAvatar(userId, true) }
+            ?: throw ApiException("Avatar not found", HttpStatus.NOT_FOUND)
 
         return AvatarDto(
             avatar, avatarUserItemService.getAllByAvatarId(avatar.id))
     }
 
-    fun saveAvatar(userId: Long, isMain: Boolean): Avatar {
+    private fun saveAvatar(userId: Long, isMain: Boolean): Avatar {
         return avatarRepository.save(
             Avatar(
                 user = User(userId),
@@ -50,21 +53,23 @@ class AvatarService(
     }
 
     @Transactional(rollbackFor = [Exception::class])
+    @RecordActivityLog(ActivityLogType.ITEM_EQUIP)
     fun put(userId: Long, avatarId: Long, itemIds: List<Long>, hairColor: String?): AvatarDto {
-        verifyAvatarExists(userId, avatarId)
-        hairColor?.let { updateHairColor(avatarId, it) }
+        val avatar = ownedAvatar(userId, avatarId)
+        hairColor?.let { applyHairColor(avatar, it) }
 
         avatarUserItemService.deleteAllByAvatarId(avatarId)
 
         avatarUserItemService.saveAll(userId, avatarId, itemIds)
 
-        return getMainAvatar(userId)
+        return AvatarDto(avatar, avatarUserItemService.getAllByAvatarId(avatarId))
     }
 
     @Transactional(rollbackFor = [Exception::class])
+    @RecordActivityLog(ActivityLogType.ITEM_EQUIP)
     fun addOrChangeItems(userId: Long, avatarId: Long, itemIds: List<Long>, hairColor: String? = null): AvatarDto {
-        verifyAvatarExists(userId, avatarId)
-        hairColor?.let { updateHairColor(avatarId, it) }
+        val avatar = ownedAvatar(userId, avatarId)
+        hairColor?.let { applyHairColor(avatar, it) }
 
         itemService.getAllItemTypeId(itemIds)
             .let {
@@ -73,18 +78,26 @@ class AvatarService(
 
         avatarUserItemService.saveAll(userId, avatarId, itemIds)
 
-        return getMainAvatar(userId)
+        return AvatarDto(avatar, avatarUserItemService.getAllByAvatarId(avatarId))
     }
 
-    @Transactional(rollbackFor = [Exception::class])
-    fun updateHairColor(avatarId: Long, hairColor: String) {
+    private fun ownedAvatar(userId: Long, avatarId: Long) =
+        avatarRepository.findByUserIdAndId(userId, avatarId)
+            ?: throw ApiException("Avatar not found", HttpStatus.NOT_FOUND)
+
+    @Transactional
+    fun updateHairColor(userId: Long, avatarId: Long, hairColor: String): AvatarDto {
+        val avatar = ownedAvatar(userId, avatarId)
+        applyHairColor(avatar, hairColor)
+        return AvatarDto(avatar, avatarUserItemService.getAllByAvatarId(avatarId))
+    }
+
+    private fun applyHairColor(avatar: Avatar, hairColor: String) {
         // HEX 색상 형식 검증 (#FFFFFF 또는 #FFF)
         if (!hairColor.matches(Regex("^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$"))) {
             throw ApiException("Invalid hair color format. Expected HEX format like #FFFFFF", HttpStatus.BAD_REQUEST)
         }
 
-        avatarRepository.findById(avatarId)
-            .orElseThrow { IllegalArgumentException("Avatar not found") }
-            .apply { this.hairColor = hairColor }
+        avatar.hairColor = hairColor
     }
 }

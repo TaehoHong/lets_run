@@ -76,6 +76,8 @@ class NotificationDatabaseTest {
         jdbc.update("INSERT INTO user (id, authority_type) VALUES (7, 'U'), (8, 'A'), (9, 'U')")
         jdbc.update("INSERT INTO user_configuration (user_id, language) VALUES (7, 'ja'), (9, 'system')")
         Flyway.configure().dataSource(source).baselineOnMigrate(true).baselineVersion("1.5.0")
+            // Partial notification fixture has no item catalog. Last notification migration adds ticket time.
+            .target("1.11.0")
             .locations("filesystem:src/main/resources/db/migration").load().migrate()
         repository = NotificationRepository(jdbc)
         queue = NotificationPushRepository(jdbc)
@@ -307,10 +309,17 @@ class NotificationDatabaseTest {
     fun `binding version prevents stale logout and stale provider errors from disabling another account`() {
         val installation = UUID.randomUUID().toString()
         val first = repository.bindDevice(7, installation, "ExpoPushToken[test]", "IOS", repository.languageId("ja")!!)
+        val now = Instant.now()
+        val id = repository.createNotification(7, NotificationType.RUNNING_REMINDER, "test", null, null, now)
+        insertQueueFixture(id, first, now)
+        val candidate = queue.candidates(now).single()
+        queue.claim(listOf(candidate), "previous-owner", now)
         val second = repository.bindDevice(9, installation, "ExpoPushToken[test]", "IOS", repository.languageId("ko")!!)
         assertTrue(second.version > first.version)
         repository.unbindDevice(7, installation, first.version)
-        repository.disableDevice(first.id, first.version)
+        queue.finish(listOf(PushOutcome(candidate.id, "previous-owner", "FAILED", now, "DeviceNotRegistered")))
+        assertEquals("ExpoPushToken[test]", jdbc.queryForObject(
+            "SELECT push_token FROM user_device WHERE id = ?", String::class.java, second.id))
         assertEquals(listOf(second), devices(9))
     }
 
@@ -339,6 +348,28 @@ class NotificationDatabaseTest {
         assertFailsWith<com.example.running.exception.ApiException> { service.open(9, item.id, "ko") }
         assertNull(repository.inbox(7, "ko", null, 20, Instant.now()).single().readDatetime)
         assertNotNull(service.open(7, item.id, "ja").readDatetime)
+    }
+
+    @Test
+    fun `publication spans pages once and two expiry passes leave unexpired notifications alone`() {
+        jdbc.batchUpdate("INSERT INTO user (id) VALUES (?)", (10L..507L).map { arrayOf<Any>(it) })
+        val deliveries = mutableListOf<Long>()
+        val service = NotificationService(repository) { deliveries.addAll((it as NotificationsReadyForPush).notificationIds) }
+        val notice = transaction.execute { service.createNotice(8, listOf(
+            NotificationText("ko", "공지", "본문"), NotificationText("ja", "お知らせ", "本文"))) }!!
+        transaction.executeWithoutResult { service.publishNotice(8, notice) }
+        transaction.executeWithoutResult { service.publishNotice(8, notice) }
+        assertEquals(501, deliveries.size)
+        assertEquals(501, deliveries.distinct().size)
+        assertEquals((7L..507L).toList(), jdbc.queryForList(
+            "SELECT user_id FROM notification WHERE notice_id = ? ORDER BY user_id", Long::class.java, notice))
+
+        val future = Instant.now().plus(91, ChronoUnit.DAYS)
+        val keep = repository.createNotification(7, NotificationType.RUNNING_REMINDER, "future", null, null, future)
+        transaction.executeWithoutResult { service.purgeExpired(future) }
+        assertEquals(1, repository.expiredIds(future).size)
+        transaction.executeWithoutResult { service.purgeExpired(future) }
+        assertEquals(listOf(keep), jdbc.queryForList("SELECT id FROM notification", Long::class.java))
     }
 
     @Test
