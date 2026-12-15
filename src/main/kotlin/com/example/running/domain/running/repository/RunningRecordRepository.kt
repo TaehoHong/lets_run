@@ -70,6 +70,12 @@ interface QRunningRecordRepository {
         end: OffsetDateTime
     ): Long
 
+    fun sumIncludedDistanceByUserIdsAndEndDatetimeBetween(
+        userIds: Collection<Long>,
+        start: OffsetDateTime,
+        end: OffsetDateTime
+    ): Map<Long, Long>
+
 }
 
 @Repository
@@ -215,13 +221,30 @@ class QRunningRecordRepositoryImpl(
             .from(runningRecord)
             .where(
                 runningRecord.user.id.eq(userId),
-                runningRecord.acceptanceStatus.eq(RunningAcceptanceStatus.ACCEPTED),
-                runningRecord.isEnd.isTrue,
-                runningRecord.isStatisticIncluded.isTrue,
-                runningRecord.leagueEndDatetimeOverride.isNotNull,
-                runningRecord.leagueEndDatetimeOverride.goe(start),
-                runningRecord.leagueEndDatetimeOverride.loe(end)
+                includedInLeague(start, end)
             )
             .fetchOne() ?: 0L
     }
+
+    override fun sumIncludedDistanceByUserIdsAndEndDatetimeBetween(
+        userIds: Collection<Long>,
+        start: OffsetDateTime,
+        end: OffsetDateTime
+    ): Map<Long, Long> {
+        if (userIds.isEmpty()) return emptyMap()
+        val userId = runningRecord.user.id
+        val distance = runningRecord.leagueDistanceOverride.sumLong()
+        return queryFactory.select(userId, distance)
+            .from(runningRecord)
+            .where(userId.`in`(userIds), includedInLeague(start, end))
+            .groupBy(userId)
+            .fetch()
+            .associate { row -> checkNotNull(row[userId]) to (row[distance] ?: 0L) }
+    }
+
+    private fun includedInLeague(start: OffsetDateTime, end: OffsetDateTime) =
+        runningRecord.acceptanceStatus.eq(RunningAcceptanceStatus.ACCEPTED)
+            .and(runningRecord.isEnd.isTrue)
+            .and(runningRecord.isStatisticIncluded.isTrue)
+            .and(runningRecord.leagueEndDatetimeOverride.between(start, end))
 }

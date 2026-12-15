@@ -5,6 +5,7 @@ import com.example.running.domain.activitylog.service.ActivityLogRetentionServic
 import com.example.running.domain.auth.service.AppleTokenRevokeService
 import com.example.running.domain.auth.service.OAuthTokenService
 import com.example.running.domain.auth.service.dto.UserCreationDto
+import com.example.running.domain.follow.repository.FollowRepository
 import com.example.running.domain.notification.service.NotificationService
 import com.example.running.domain.garmin.service.GarminConnectionService
 import com.example.running.domain.common.enums.AccountTypeName
@@ -29,6 +30,7 @@ class UserService(
     private val notificationService: NotificationService,
     private val garminConnectionService: GarminConnectionService,
     private val activityLogRetention: ActivityLogRetentionService,
+    private val followRepository: FollowRepository,
 ) {
     @Transactional(rollbackFor = [Exception::class])
     fun save(userCreationDto: UserCreationDto): User {
@@ -91,6 +93,7 @@ class UserService(
 
         // 사용자 익명화
         user.withdraw()
+        followRepository.deleteMember(userId)
         garminConnectionService.stopImport(userId)
         notificationService.detachAllDevices(userId)
 

@@ -1,5 +1,6 @@
 package com.example.running.domain.user.controller
 
+import com.example.running.domain.follow.repository.FollowRepository
 import com.example.running.common.service.S3Service
 import com.example.running.domain.activitylog.service.ActivityLogRetentionService
 import com.example.running.domain.auth.entity.OAuthToken
@@ -37,7 +38,8 @@ class UserProfileHttpTest {
     private val garmin = mock(GarminConnectionService::class.java)
     private val activityLogRetention = mock(ActivityLogRetentionService::class.java)
     private val storage = mock(S3Service::class.java)
-    private val service = UserService(accounts, users, tokens, apple, notifications, garmin, activityLogRetention)
+    private val service = UserService(accounts, users, tokens, apple, notifications, garmin, activityLogRetention,
+        mock(FollowRepository::class.java))
     private val controller = UserController(accounts, service, mock(UserConfigurationService::class.java), storage)
     private val user = User(7).apply { updateProfile("Runner", "/profile-images/7/previous.jpg") }
     private val photo = MockMultipartFile("profileImage", byteArrayOf(1))

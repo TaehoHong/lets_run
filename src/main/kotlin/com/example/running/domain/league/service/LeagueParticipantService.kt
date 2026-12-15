@@ -3,8 +3,8 @@ package com.example.running.domain.league.service
 import com.example.running.domain.avatar.AvatarAssets
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
+import com.example.running.domain.league.repository.LeagueAvatarRow
 import com.example.running.domain.league.repository.LeagueParticipantRepository
-import com.example.running.domain.league.repository.LeagueRankingRow
 import com.example.running.domain.league.service.dto.LeagueAvatarDto
 import com.example.running.domain.league.service.dto.LeagueEquippedItemDto
 import com.example.running.domain.league.service.dto.LeagueParticipantDto
@@ -73,7 +73,15 @@ class LeagueParticipantService(
             }
     }
 
-    private fun currentAvatar(rows: List<LeagueRankingRow>): LeagueAvatarDto? {
+    @Transactional(readOnly = true)
+    fun currentAvatars(userIds: Collection<Long>): Map<Long, LeagueAvatarDto?> {
+        if (userIds.isEmpty()) return emptyMap()
+        return leagueParticipantRepository.findCurrentAvatarRows(userIds)
+            .groupBy { it.userId }
+            .mapValues { (_, rows) -> currentAvatar(rows) }
+    }
+
+    private fun currentAvatar(rows: List<LeagueAvatarRow>): LeagueAvatarDto? {
         val participant = rows.first()
         val avatarId = participant.avatarId ?: return null
         val items = rows.mapNotNull { row ->

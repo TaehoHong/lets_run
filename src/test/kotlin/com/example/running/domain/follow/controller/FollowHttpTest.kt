@@ -1,0 +1,170 @@
+package com.example.running.domain.follow.controller
+
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import com.example.running.domain.common.enums.AuthorityType
+import com.example.running.domain.follow.controller.dto.FriendLookupResponse
+import com.example.running.domain.follow.controller.dto.FriendProfileResponse
+import com.example.running.domain.follow.controller.dto.FriendRankingEntry
+import com.example.running.domain.follow.controller.dto.FriendRankingResponse
+import com.example.running.domain.follow.service.FollowService
+import com.example.running.exception.ControllerAdvice
+import com.example.running.security.SecurityConfig
+import com.example.running.security.filter.AuthenticationFilter
+import com.example.running.security.service.CustomAccessDeniedHandler
+import com.example.running.security.service.JwtAuthenticationEntryPoint
+import com.example.running.security.service.TokenService
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import jakarta.servlet.Filter
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.`when`
+import org.slf4j.LoggerFactory
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.http.MediaType
+import org.springframework.mock.web.MockServletContext
+import org.springframework.test.context.support.TestPropertySourceUtils
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
+import org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder
+import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import org.springframework.web.context.support.AnnotationConfigWebApplicationContext
+import org.springframework.web.servlet.config.annotation.EnableWebMvc
+import org.springframework.web.servlet.mvc.method.annotation.RequestResponseBodyMethodProcessor
+import java.time.LocalDate
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class FollowHttpTest {
+    @Configuration
+    @EnableWebMvc
+    class Config {
+        @Bean fun mapper(): ObjectMapper = jacksonObjectMapper()
+        @Bean fun friends(): FollowService = mock(FollowService::class.java)
+        @Bean fun tokens(): TokenService = mock(TokenService::class.java)
+    }
+
+    private lateinit var context: AnnotationConfigWebApplicationContext
+    private lateinit var mvc: MockMvc
+    private lateinit var friends: FollowService
+
+    @BeforeEach
+    fun setup() {
+        context = AnnotationConfigWebApplicationContext().apply {
+            servletContext = MockServletContext()
+            TestPropertySourceUtils.addInlinedPropertiesToEnvironment(
+                this, "token.expiration.access=3600", "token.expiration.refresh=7200",
+            )
+            register(Config::class.java, SecurityConfig::class.java, AuthenticationFilter::class.java,
+                JwtAuthenticationEntryPoint::class.java, CustomAccessDeniedHandler::class.java,
+                FollowController::class.java, ControllerAdvice::class.java)
+            refresh()
+        }
+        friends = context.getBean(FollowService::class.java)
+        val tokens = context.getBean(TokenService::class.java)
+        `when`(tokens.getId("runner")).thenReturn("7")
+        `when`(tokens.getEmail("runner")).thenReturn("runner@example.test")
+        `when`(tokens.getAuthorityType("runner")).thenReturn(AuthorityType.USER)
+        mvc = MockMvcBuilders.webAppContextSetup(context)
+            .addFilters<DefaultMockMvcBuilder>(context.getBean("springSecurityFilterChain", Filter::class.java))
+            .build()
+    }
+
+    @AfterEach
+    fun cleanup() = context.close()
+
+    @Test
+    fun `anonymous callers cannot read a code or mutate sharing`() {
+        mvc.perform(get("/api/v1/friends/me")).andExpect(status().isUnauthorized)
+        mvc.perform(put("/api/v1/friends/sharing").contentType(MediaType.APPLICATION_JSON)
+            .content("""{"sharing":true}""")).andExpect(status().isUnauthorized)
+        verifyNoInteractions(friends)
+    }
+
+    @Test
+    fun `code and ranking are scoped to the JWT owner and sent with no store`() {
+        `when`(friends.getMe(7)).thenReturn(FriendProfileResponse("123ab456cd", false, 2, 1))
+        `when`(friends.ranking(7)).thenReturn(FriendRankingResponse(
+            LocalDate.parse("2026-12-14"), LocalDate.parse("2026-12-20"), 2,
+            listOf(FriendRankingEntry(7, "Runner", null, 3400, 1, true))))
+
+        mvc.perform(get("/api/v1/friends/me").header("Authorization", "Bearer runner"))
+            .andExpect(status().isOk).andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+            .andExpect(content().json("""{"code":"123ab456cd","sharing":false,"followingCount":2,"followerCount":1}""", true))
+        mvc.perform(get("/api/v1/friends/ranking").param("userId", "99").header("Authorization", "Bearer runner"))
+            .andExpect(status().isOk).andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+            .andExpect(content().json("""
+                {"startDate":"2026-12-14","endDate":"2026-12-20","followingCount":2,
+                 "entries":[{"id":7,"nickname":"Runner","avatar":null,"distance":3400,"rank":1,"me":true}]}
+            """.trimIndent(), true))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["{}", "{", """{"sharing":null}""", """{"sharing":"true"}""", """{"sharing":1}"""])
+    fun `invalid sharing cannot opt an account into publication`(body: String) {
+        mvc.perform(put("/api/v1/friends/sharing").header("Authorization", "Bearer runner")
+            .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isBadRequest).andExpect(jsonPath("$.code").value("INVALID_FRIEND_REQUEST"))
+        verifyNoInteractions(friends)
+    }
+
+    @Test
+    fun `code responses expose public fields and writes use only the JWT owner`() {
+        `when`(friends.lookup(7, " aBc1d E2f3g ")).thenReturn(FriendLookupResponse(99, "Other", null, false))
+        val code = """{"code":" aBc1d E2f3g ","userId":99}"""
+        mvc.perform(post("/api/v1/friends/lookup").header("Authorization", "Bearer runner")
+            .contentType(MediaType.APPLICATION_JSON).content(code))
+            .andExpect(status().isOk)
+            .andExpect(content().json("""{"id":99,"nickname":"Other","avatar":null,"following":false}""", true))
+        mvc.perform(put("/api/v1/friends/following").header("Authorization", "Bearer runner")
+            .contentType(MediaType.APPLICATION_JSON).content(code)).andExpect(status().isOk)
+        verify(friends).follow(7, " aBc1d E2f3g ")
+        mvc.perform(delete("/api/v1/friends/following/99").header("Authorization", "Bearer runner")
+            .param("userId", "99")).andExpect(status().isOk)
+        verify(friends).unfollow(7, 99)
+        mvc.perform(put("/api/v1/friends/sharing").header("Authorization", "Bearer runner")
+            .contentType(MediaType.APPLICATION_JSON).content("""{"sharing":true,"userId":99}""")).andExpect(status().isOk)
+        verify(friends).setSharing(7, true)
+    }
+
+    @Test
+    fun `web debug logging does not reveal lookup codes or weekly distances`() {
+        `when`(friends.getMe(7)).thenReturn(FriendProfileResponse("123ab456cd", false, 2, 1))
+        `when`(friends.lookup(7, "g4g3g2g1g0")).thenReturn(FriendLookupResponse(99, "Other", null, false))
+        `when`(friends.ranking(7)).thenReturn(FriendRankingResponse(
+            LocalDate.parse("2026-12-14"), LocalDate.parse("2026-12-20"), 1,
+            listOf(FriendRankingEntry(99, "Other", null, 319841, 1, false))))
+        val logger = LoggerFactory.getLogger(RequestResponseBodyMethodProcessor::class.java) as Logger
+        val previous = logger.level
+        val events = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.TRACE
+        logger.addAppender(events)
+        try {
+            mvc.perform(get("/api/v1/friends/me").header("Authorization", "Bearer runner"))
+                .andExpect(status().isOk)
+            mvc.perform(post("/api/v1/friends/lookup").header("Authorization", "Bearer runner")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"code":"g4g3g2g1g0"}"""))
+                .andExpect(status().isOk)
+            mvc.perform(get("/api/v1/friends/ranking").header("Authorization", "Bearer runner"))
+                .andExpect(status().isOk)
+            val output = events.list.joinToString("\n") { it.formattedMessage }
+            assertTrue(output.contains("Read") && output.contains("Writing"), output)
+            assertFalse(output.contains("123ab456cd") || output.contains("g4g3g2g1g0") || output.contains("319841"), output)
+        } finally {
+            logger.detachAppender(events)
+            logger.level = previous
+            events.stop()
+        }
+    }
+}

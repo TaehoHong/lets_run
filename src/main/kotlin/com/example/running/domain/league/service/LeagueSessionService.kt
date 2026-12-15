@@ -24,7 +24,7 @@ class LeagueSessionService(
 ) {
     companion object {
         private val UTC = ZoneOffset.UTC
-        private val SEOUL_ZONE = ZoneId.of("Asia/Seoul")
+        internal val SEOUL_ZONE = ZoneId.of("Asia/Seoul")
 
         // 지연 업로드 허용 시간 (24시간)
         const val LATE_UPLOAD_GRACE_HOURS = 24L
@@ -176,8 +176,8 @@ class LeagueSessionService(
     /**
      * 시즌 기간 계산: 월요일 00:00 ~ 일요일 23:59:59 (KST)
      */
-    private fun calculateSeasonPeriod(): Pair<OffsetDateTime, OffsetDateTime> {
-        val now = OffsetDateTime.now(SEOUL_ZONE)
+    fun calculateSeasonPeriod(reference: OffsetDateTime = OffsetDateTime.now(SEOUL_ZONE)): Pair<OffsetDateTime, OffsetDateTime> {
+        val now = reference.atZoneSameInstant(SEOUL_ZONE).toOffsetDateTime()
 
         // 이번 주 월요일 00:00
         val startDatetime = now

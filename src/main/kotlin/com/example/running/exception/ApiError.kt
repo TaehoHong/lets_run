@@ -22,6 +22,12 @@ enum class ApiError(val status: HttpStatus, val message: String, val code: Strin
     TERM_AGREEMENT_UNAVAILABLE(HttpStatus.CONFLICT, "현재 약관에 동의할 수 없습니다.", "TERM_AGREEMENT_UNAVAILABLE"),
 
 
+    // Follow
+    INVALID_FRIEND_REQUEST(HttpStatus.BAD_REQUEST, "Invalid friend request", "INVALID_FRIEND_REQUEST"),
+    INVALID_FRIEND_CODE(HttpStatus.BAD_REQUEST, "Invalid friend code", "INVALID_FRIEND_CODE"),
+    FRIEND_CODE_NOT_FOUND(HttpStatus.NOT_FOUND, "Friend code not found", "FRIEND_CODE_NOT_FOUND"),
+    CANNOT_FOLLOW_SELF(HttpStatus.BAD_REQUEST, "Cannot follow yourself", "CANNOT_FOLLOW_SELF"),
+
     // Shoe
     NOT_FOUND_SHOE(HttpStatus.NOT_FOUND, "Not Found Shoe"),
 

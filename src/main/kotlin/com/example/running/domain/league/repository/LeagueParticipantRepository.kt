@@ -16,6 +16,15 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
+interface LeagueAvatarRow {
+    val avatarId: Long?
+    val hairColor: String?
+    val itemId: Long?
+    val itemName: String?
+    val itemTypeId: Short?
+    val unityFilePath: String?
+}
+
 data class LeagueRankingRow(
     val id: Long,
     val userId: Long?,
@@ -23,13 +32,23 @@ data class LeagueRankingRow(
     val profileImageUrl: String?,
     val totalDistance: Long,
     val isBot: Boolean,
-    val avatarId: Long?,
-    val hairColor: String?,
-    val itemId: Long?,
-    val itemName: String?,
-    val itemTypeId: Short?,
-    val unityFilePath: String?
-)
+    override val avatarId: Long?,
+    override val hairColor: String?,
+    override val itemId: Long?,
+    override val itemName: String?,
+    override val itemTypeId: Short?,
+    override val unityFilePath: String?
+) : LeagueAvatarRow
+
+data class LeagueCurrentAvatarRow(
+    val userId: Long,
+    override val avatarId: Long?,
+    override val hairColor: String?,
+    override val itemId: Long?,
+    override val itemName: String?,
+    override val itemTypeId: Short?,
+    override val unityFilePath: String?
+) : LeagueAvatarRow
 
 @Repository
 interface LeagueParticipantRepository : JpaRepository<LeagueParticipant, Long>, QLeagueParticipantRepository {
@@ -51,6 +70,20 @@ interface LeagueParticipantRepository : JpaRepository<LeagueParticipant, Long>, 
         order by p.totalDistance desc, p.distanceAchievedAt asc, p.id asc, a.id asc, i.itemType.id asc, i.id asc
     """)
     fun findRankingRows(@Param("sessionId") sessionId: Long): List<LeagueRankingRow>
+
+    @Query("""
+        select new com.example.running.domain.league.repository.LeagueCurrentAvatarRow(
+            u.id, a.id, a.hairColor, i.id, i.name, i.itemType.id, i.unityFilePath
+        )
+        from Avatar a
+        join a.user u
+        left join AvatarUserItem equipped on equipped.avatar = a
+        left join equipped.userItem owned on owned.user = u
+        left join owned.item i
+        where u.id in :userIds and u.isEnabled = true and u.isDeleted = false and a.isMain = true
+        order by u.id, a.id, i.itemType.id, i.id
+    """)
+    fun findCurrentAvatarRows(@Param("userIds") userIds: Collection<Long>): List<LeagueCurrentAvatarRow>
 
     @Query("SELECT COUNT(p) FROM LeagueParticipant p WHERE p.leagueSession.id = :sessionId")
     fun countBySessionId(@Param("sessionId") sessionId: Long): Int
