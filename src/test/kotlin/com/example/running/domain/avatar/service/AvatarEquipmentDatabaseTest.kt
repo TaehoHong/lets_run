@@ -1,5 +1,7 @@
 package com.example.running.domain.avatar.service
 
+import com.example.running.domain.app.repository.AppVersionRepository
+import com.example.running.domain.app.service.AppVersionService
 import com.example.running.domain.avatar.controller.ItemCatalogController
 import com.example.running.domain.avatar.controller.ItemController
 import com.example.running.domain.avatar.controller.AvatarController
@@ -51,6 +53,7 @@ import org.springframework.test.context.junit.jupiter.SpringJUnitConfig
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder
 import org.springframework.transaction.annotation.EnableTransactionManagement
 import org.springframework.transaction.support.TransactionTemplate
 
@@ -69,9 +72,9 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     items: ItemService,
 ) {
     @Configuration
-    @EnableJpaRepositories(basePackageClasses = [AvatarRepository::class, UserPointRepository::class])
+    @EnableJpaRepositories(basePackageClasses = [AvatarRepository::class, UserPointRepository::class, AppVersionRepository::class])
     @EnableTransactionManagement
-    @Import(UserItemController::class, ItemPurchaseService::class, UserPointService::class,
+    @Import(AppVersionService::class, UserItemController::class, ItemPurchaseService::class, UserPointService::class,
         UserPointHistoryService::class, AvatarController::class, AvatarService::class, AvatarUserItemService::class, UserItemService::class,
         ItemService::class, AvatarUserItemQueryRepository::class, ItemCatalogRepository::class)
     class Config {
@@ -91,7 +94,9 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     }
 
     @PersistenceContext private lateinit var em: EntityManager
-    private val mvc = MockMvcBuilders.standaloneSetup(controller, purchases, ItemController(items), ItemCatalogController(items)).setControllerAdvice(ControllerAdvice()).build()
+    private val mvc = MockMvcBuilders.standaloneSetup(controller, purchases, ItemController(items), ItemCatalogController(items))
+        .defaultRequest<StandaloneMockMvcBuilder>(get("/").header("X-App-Platform", "IOS").header("X-App-Version", "1.17.0"))
+        .setControllerAdvice(ControllerAdvice()).build()
     private val me = User(0)
     private val other = User(0)
     private var avatar = 0L

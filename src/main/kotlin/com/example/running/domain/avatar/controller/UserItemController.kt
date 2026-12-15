@@ -1,10 +1,13 @@
 package com.example.running.domain.avatar.controller
 
+import com.example.running.domain.app.service.AppVersionService
 import com.example.running.domain.avatar.controller.dto.PurchaseItemRequest
 import com.example.running.domain.avatar.service.ItemPurchaseService
 import com.example.running.helper.authenticateWithUser
+import org.springframework.http.HttpHeaders
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
@@ -12,12 +15,15 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 class UserItemController(
     private val itemPurchaseService: ItemPurchaseService,
-
-){
+    private val appVersionService: AppVersionService
+) {
 
     @PostMapping
-    fun purchaseItem(@RequestBody request: PurchaseItemRequest){
-
+    fun purchaseItem(
+        @RequestBody request: PurchaseItemRequest,
+        @RequestHeader headers: HttpHeaders
+    ) {
+        appVersionService.requireItemVersion(headers)
         authenticateWithUser { userId ->
             itemPurchaseService.purchase(userId, request.itemIds)
         }

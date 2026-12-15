@@ -174,7 +174,8 @@ localhost의 격리 프록시와 가상 upstream을 사용하며 운영 설정·
 - 아래 12종과 표시명 SQL은 과거 68종 재현용이다. 86종 전환에는 위 두 스크립트만 사용한다.
 - [새싹 12종 등록](../docker/register-sprout-items.sql)은 로컬 MariaDB V1.13.2의 56종에만 적용하는 수동 SQL이다. 원격 배포나 Flyway 자동 실행에 포함하지 않는다. 앱이 새싹 전용 키를 지원하는지 확인한 뒤 로컬 도감 원본을 백업하고 mariadb CLI 새 세션에서 실행한다. HR33~36, CL14~17, PT13~16을 각 1,000P로 등록하고 ko·ja 이름을 추가한다. 기본 지급은 유지한다. 재실행이나 충돌 시 등록을 중단한다. 등록 후 활성 68종과 번역 136행, 기본 정렬 30·30·8건, 격리 복사본에서 부위별 구매와 착장 저장을 검사한다.
 - [로컬 표시명 정정](../docker/rename-sprout-items.sql)은 item_translation 백업 후 로컬 mariadb CLI에서 별도로 실행한다. HR28·CL10·PT2·PT6의 한·일 이름 8행만 바꾸며 기존 값 불일치나 재실행 시 전체를 롤백한다. 서버 자동 배포에는 포함하지 않는다.
-- [앱 에셋 호환](../src/main/kotlin/com/example/running/domain/avatar/AvatarAssets.kt)은 HTTP 요청의 X-Avatar-Assets 값 sprout-11-shoes는 86종, sprout-11은 68종, 그 외는 56종을 지원한다. 신발 등록 후 구버전의 유료 하의 구매는 차감 전 409로 거절한다. 미지정·미지원 앱에는 목록·도감·진척도·내 정보·아바타·리그에서 신규 키를 제외한다. 구버전의 전체 저장과 해제는 숨긴 부위를 유지하고 그 부위를 교체하려 하면 409로 되돌린다. 헤더와 별도로 보유·계정 검사를 수행한다.
+- [아이템 버전 확인](../src/main/kotlin/com/example/running/domain/avatar/controller/ItemVersion.kt)은 구매·전체/부분 착장·염색·단건/전체 해제 전에 AppVersionService를 호출한다. X-App-Platform(IOS 또는 ANDROID)과 X-App-Version(숫자 세 부분)이 없거나 잘못됐거나 최소 버전에 못 미치면 426 APP_UPDATE_REQUIRED로 거절한다. 버전 저장소 조회 실패는 503 APP_VERSION_CHECK_FAILED로 응답한다. 조회에는 버전 헤더가 필요 없다. [HTTP 회귀 테스트](../src/test/kotlin/com/example/running/domain/avatar/controller/AvatarEquipmentHttpTest.kt)에서 차단과 정상 처리를 확인한다.
+- [앱 에셋 호환](../src/main/kotlin/com/example/running/domain/avatar/AvatarAssets.kt)은 HTTP 요청의 X-Avatar-Assets 값 sprout-11-shoes는 86종, sprout-11은 68종, 그 외는 56종을 지원한다. 버전 검사를 통과해도 신발 등록 후 신발을 지원하지 않는 앱의 유료 하의 구매는 차감 전 409로 거절한다. 미지정·미지원 앱에는 목록·도감·진척도·내 정보·아바타·리그에서 신규 키를 제외한다. 구버전의 전체 저장과 해제는 숨긴 부위를 유지하고 그 부위를 교체하려 하면 409로 되돌린다. 헤더와 별도로 보유·계정 검사를 수행한다.
 - 구매는 한 요청의 중복 ID를 하나로 합치고 판매 중인 상품과 가격을 확인한 뒤 잔액을 잠그고 보유 여부를 검사한다. 이미 보유한 상품, 잔액 부족, 빈 목록이나 잘못된 상품은 400으로 거절한다.
 
 
