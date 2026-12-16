@@ -65,6 +65,8 @@ interface LeagueParticipantRepository : JpaRepository<LeagueParticipant, Long>, 
             and p.isBot = false and u.isEnabled = true and u.isDeleted = false
         left join AvatarUserItem equipped on equipped.avatar = a
         left join equipped.userItem owned on owned.user = u
+            and owned.isEnabled = true and owned.isExpired = false
+            and (owned.expireDateTime is null or owned.expireDateTime > CURRENT_TIMESTAMP)
         left join owned.item i
         where p.leagueSession.id = :sessionId
         order by p.totalDistance desc, p.distanceAchievedAt asc, p.id asc, a.id asc, i.itemType.id asc, i.id asc
@@ -79,6 +81,8 @@ interface LeagueParticipantRepository : JpaRepository<LeagueParticipant, Long>, 
         join a.user u
         left join AvatarUserItem equipped on equipped.avatar = a
         left join equipped.userItem owned on owned.user = u
+            and owned.isEnabled = true and owned.isExpired = false
+            and (owned.expireDateTime is null or owned.expireDateTime > CURRENT_TIMESTAMP)
         left join owned.item i
         where u.id in :userIds and u.isEnabled = true and u.isDeleted = false and a.isMain = true
         order by u.id, a.id, i.itemType.id, i.id

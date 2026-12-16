@@ -1,6 +1,8 @@
 package com.example.running.domain.league.service
 
 import com.example.running.domain.avatar.service.AvatarEquipmentDatabaseTest
+import com.example.running.domain.avatar.service.AvatarService
+import com.example.running.domain.league.repository.LeagueParticipantRepository
 import com.example.running.domain.league.controller.LeagueController
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
@@ -17,6 +19,7 @@ import com.example.running.security.vo.AuthenticationVo
 import jakarta.persistence.EntityManager
 import jakarta.persistence.PersistenceContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.annotation.Configuration
@@ -40,6 +43,8 @@ import kotlin.test.assertFalse
 @SpringJUnitConfig(LeagueSessionDatabaseTest.Config::class)
 class LeagueSessionDatabaseTest @Autowired constructor(
     private val league: LeagueService,
+    private val avatars: AvatarService,
+    private val participants: LeagueParticipantRepository,
     private val jdbc: JdbcTemplate,
     private val tx: TransactionTemplate,
 ) {
@@ -52,6 +57,31 @@ class LeagueSessionDatabaseTest @Autowired constructor(
     class Config
 
     @PersistenceContext private lateinit var em: EntityManager
+
+    @Test
+    @Transactional
+    fun `expired equipment does not remove a runner from the ranking`() {
+        val runner = User(0)
+        em.persist(runner)
+        avatars.createDefault(runner.id)
+        val start = OffsetDateTime.now()
+        val session = LeagueSession(tier = em.getReference(LeagueTier::class.java, LeagueTierType.BRONZE.id),
+            startDatetime = start, endDatetime = start.plusWeeks(1))
+        em.persist(session)
+        em.persist(LeagueParticipant(leagueSession = session, user = runner))
+        em.flush()
+        fun rows() = participants.findRankingRows(session.id)
+        fun friendRows() = participants.findCurrentAvatarRows(listOf(runner.id))
+        assertTrue(rows().any { it.itemId != null })
+        assertTrue(friendRows().any { it.itemId != null })
+        jdbc.update("UPDATE user_item SET expire_datetime='2020-01-01' WHERE user_id=?", runner.id)
+        val result = rows()
+        assertEquals(setOf(runner.id), result.map { it.userId }.toSet())
+        assertTrue(result.all { it.itemId == null })
+        val friends = friendRows()
+        assertEquals(setOf(runner.id), friends.map { it.userId }.toSet())
+        assertTrue(friends.all { it.itemId == null })
+    }
 
     @Test
     @Transactional

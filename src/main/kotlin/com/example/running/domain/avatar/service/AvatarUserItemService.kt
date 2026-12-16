@@ -28,16 +28,16 @@ class AvatarUserItemService(
             return
         }
         // Legacy PUTs omit slots that the client cannot render.
-        val visible = getAllByAvatarId(avatarId).filterNot { AvatarAssets.hidden(it.userItem.item.name) }
+        val visible = avatarUserItemQueryRepository.findAllByAvatarId(avatarId, includeInvalid = true)
+            .filterNot { AvatarAssets.hidden(it.userItem.item.name) }
         avatarUserItemRepository.deleteAll(visible)
     }
 
     @Transactional(rollbackFor = [Exception::class])
     fun deleteAllByAvatarIdAndItemTypeIds(avatarId: Long, itemTypeIds: List<Short>) {
         if (AvatarAssets.legacy) {
-            val visible = getAllByAvatarId(avatarId).filter {
-                it.userItem.item.itemType.id in itemTypeIds && !AvatarAssets.hidden(it.userItem.item.name)
-            }
+            val visible = avatarUserItemQueryRepository.findAllByAvatarId(avatarId, includeInvalid = true)
+                .filter { it.userItem.item.itemType.id in itemTypeIds && !AvatarAssets.hidden(it.userItem.item.name) }
             avatarUserItemRepository.deleteAll(visible)
             return
         }
@@ -46,21 +46,27 @@ class AvatarUserItemService(
     }
 
     @Transactional(rollbackFor = [Exception::class])
-    fun saveAll(userId: Long, avatarId: Long, itemIds: List<Long>) {
-        if (itemIds.isEmpty()) return
-        val owned = userItemService.getAllByItemIds(userId, itemIds)
-        if (owned.map { it.item.id }.toSet() != itemIds.toSet()) {
-            throw ApiException("보유하지 않은 아이템이 존재합니다.", HttpStatus.BAD_REQUEST)
+    fun saveAll(userId: Long, avatarId: Long, itemIds: List<Long>, replace: Boolean = false): List<Long> {
+        val owned = if (itemIds.isEmpty()) emptyList() else userItemService.getAllByItemIds(userId, itemIds)
+        val missing = itemIds.toSet() - owned.map { it.item.id }.toSet()
+        if (missing.isNotEmpty()) {
+            // Only a full snapshot can carry forward a previously equipped, now invalid grant.
+            if (!replace || !avatarUserItemQueryRepository.findAllByAvatarId(avatarId, includeInvalid = true)
+                    .map { it.userItem.item.id }.containsAll(missing)) {
+                throw ApiException("보유하지 않은 아이템이 존재합니다.", HttpStatus.BAD_REQUEST)
+            }
         }
         val slots = owned.map { it.item.itemType.id }.toSet()
-        if (slots.size != itemIds.size || slots.size != owned.size) {
+        if (slots.size + missing.size != itemIds.size || slots.size != owned.size) {
             throw ApiException("중복된 타입이 존재합니다.", HttpStatus.BAD_REQUEST)
         }
         if (owned.any { AvatarAssets.hidden(it.item.name) }) {
             throw ApiException("앱 업데이트가 필요한 아이템입니다.", HttpStatus.BAD_REQUEST)
         }
         checkVisibleSlots(avatarId, slots)
-        avatarUserItemRepository.saveAll(owned.map { AvatarUserItem(avatarId, it) })
+        if (replace) deleteAllByAvatarId(avatarId)
+        if (owned.isNotEmpty()) avatarUserItemRepository.saveAll(owned.map { AvatarUserItem(avatarId, it) })
+        return missing.toList()
     }
 
     private fun checkVisibleSlots(avatarId: Long, slots: Collection<Short>) {

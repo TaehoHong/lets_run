@@ -35,7 +35,9 @@ class QUserItemRepositoryImpl(private val queryFactory: JPAQueryFactory): QUserI
     private fun ownedItems(userId: Long, itemIds: List<Long>) =
         userItem.user.id.eq(userId)
             .and(userItem.item.id.`in`(itemIds))
-            .and(userItem.isEnabled.isTrue)
-            .and(userItem.isExpired.isFalse)
-            .and(userItem.expireDateTime.isNull.or(userItem.expireDateTime.gt(OffsetDateTime.now())))
+            .and(validOwnership())
 }
+
+internal fun validOwnership() = userItem.isEnabled.isTrue
+    .and(userItem.isExpired.isFalse)
+    .and(userItem.expireDateTime.isNull.or(userItem.expireDateTime.gt(OffsetDateTime.now())))

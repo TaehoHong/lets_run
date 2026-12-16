@@ -178,6 +178,35 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
         assertEquals(setOf(hair) + shoes.map { item(it) }, login.equippedItems.map { it.id }.toSet())
     }
 
+    @ParameterizedTest
+    @CsvSource("is_enabled=0", "is_expired=1", "expire_datetime='2020-01-01 00:00:00'")
+    fun `invalid equipped ownership disappears and remaining items and dye are saved`(reason: String) {
+        tx.executeWithoutResult {
+            em.persist(UserAccount(me, AccountTypeName.GOOGLE.id, "runner-${me.id}@example.test", null))
+            jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,0)", me.id)
+        }
+        val shirt = item("New_Cloth_10")
+        val hair = item("Normal_Hair9")
+        jdbc.update("UPDATE user_item SET $reason WHERE user_id=? AND item_id=?", me.id, shirt)
+        jdbc.update("UPDATE user_item SET expire_datetime='2099-01-01' WHERE user_id=? AND item_id=?", me.id, hair)
+        assertEquals(defaults - 1, service.getMainAvatar(me.id).avatarItemDtoList.size)
+        val login = QUserRepositoryImpl(queries).getUserDataDtoById(me.id)
+        assertEquals(setOf(hair, item("New_Pant_02")) + shoes.map { item(it) }, login.equippedItems.map { it.id }.toSet())
+
+        fun replace(ids: String) = mvc.perform(put("/api/v1/avatars/$avatar").header("X-Avatar-Assets", client)
+            .contentType("application/json").content("""{"itemIds":[$ids],"hairColor":"#AABBCC"}"""))
+        replace("$shirt,$hair,${item("New_Cloth_01")}").andExpect(status().isBadRequest)
+        assertEquals("#000000", service.getMainAvatar(me.id).hairColor)
+        replace("$shirt,$hair").andExpect(status().isOk)
+            .andExpect(jsonPath("$.expiredItemIds.length()").value(1))
+            .andExpect(jsonPath("$.expiredItemIds[0]").value(shirt))
+            .andExpect(jsonPath("$.avatarItems.length()").value(1))
+            .andExpect(jsonPath("$.avatarItems[0].id").value(hair))
+        assertEquals("#AABBCC", service.getMainAvatar(me.id).hairColor)
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM avatar_user_item WHERE avatar_id=?", Int::class.java, avatar))
+        replace("$shirt,$hair").andExpect(status().isBadRequest)
+    }
+
     @Test
     fun `a shirt owned only by another runner cannot replace my shirt or dye`() {
         val shirt = item("New_Cloth_01")

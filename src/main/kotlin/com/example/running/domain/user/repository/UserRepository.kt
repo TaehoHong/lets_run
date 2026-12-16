@@ -6,6 +6,7 @@ import com.example.running.domain.avatar.entity.QAvatarUserItem.Companion.avatar
 import com.example.running.domain.avatar.entity.QItem.Companion.item
 import com.example.running.domain.avatar.entity.QItemType.Companion.itemType
 import com.example.running.domain.avatar.entity.QUserItem.Companion.userItem
+import com.example.running.domain.avatar.repository.validOwnership
 import com.example.running.domain.point.entity.QUserPoint.Companion.userPoint
 import com.example.running.domain.running.entity.QRunningRecord.Companion.runningRecord
 import com.example.running.domain.user.dto.EquippedItemDto
@@ -98,6 +99,8 @@ class QUserRepositoryImpl(private val queryFactory: JPAQueryFactory) : QUserRepo
                 .innerJoin(item.itemType, itemType)
                 .where(
                     avatar.user.id.eq(dto.id),
+                    userItem.user.id.eq(dto.id),
+                    validOwnership(),
                     avatar.isMain.isTrue
                 ).fetch().ifNotEmpty { items ->
                     dto.equippedItems.addAll(items)

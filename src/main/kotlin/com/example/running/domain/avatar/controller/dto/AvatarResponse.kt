@@ -8,7 +8,8 @@ class AvatarResponse(
     val userId: Long,
     val isMain: Boolean,
     val hairColor: String,
-    val avatarItems: List<AvatarItemResponse>
+    val avatarItems: List<AvatarItemResponse>,
+    val expiredItemIds: List<Long> = emptyList()
 ) {
 
     constructor(avatarDto: AvatarDto) : this(
@@ -16,6 +17,7 @@ class AvatarResponse(
         userId = avatarDto.userId,
         isMain = avatarDto.isMain,
         hairColor = avatarDto.hairColor,
-        avatarDto.avatarItemDtoList.filterNot { AvatarAssets.hidden(it.name) }.map { AvatarItemResponse(it) }
+        avatarItems = avatarDto.avatarItemDtoList.filterNot { AvatarAssets.hidden(it.name) }.map { AvatarItemResponse(it) },
+        expiredItemIds = avatarDto.expiredItemIds
     )
 }

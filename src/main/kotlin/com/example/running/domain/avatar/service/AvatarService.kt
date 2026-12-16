@@ -58,11 +58,8 @@ class AvatarService(
         val avatar = ownedAvatar(userId, avatarId)
         hairColor?.let { applyHairColor(avatar, it) }
 
-        avatarUserItemService.deleteAllByAvatarId(avatarId)
-
-        avatarUserItemService.saveAll(userId, avatarId, itemIds)
-
-        return AvatarDto(avatar, avatarUserItemService.getAllByAvatarId(avatarId))
+        val expired = avatarUserItemService.saveAll(userId, avatarId, itemIds, replace = true)
+        return AvatarDto(avatar, avatarUserItemService.getAllByAvatarId(avatarId), expired)
     }
 
     @Transactional(rollbackFor = [Exception::class])

@@ -19,13 +19,17 @@ interface AvatarUserItemRepository: JpaRepository<AvatarUserItem, AvatarUserItem
 class AvatarUserItemQueryRepository(private val queryFactory: JPAQueryFactory) {
 
 
-    fun findAllByAvatarId(avatarId: Long): List<AvatarUserItem> {
+    fun findAllByAvatarId(avatarId: Long, includeInvalid: Boolean = false): List<AvatarUserItem> {
 
         return queryFactory.selectFrom(avatarUserItem)
             .innerJoin(avatarUserItem.userItem, userItem).fetchJoin()
             .innerJoin(userItem.item, item).fetchJoin()
             .innerJoin(item.itemType, itemType).fetchJoin()
-            .where(avatarUserItem.id.avatarId.eq(avatarId))
+            .where(
+                avatarUserItem.id.avatarId.eq(avatarId),
+                userItem.user.id.eq(avatarUserItem.avatar.user.id),
+                if (includeInvalid) null else validOwnership()
+            )
             .fetch()
     }
 

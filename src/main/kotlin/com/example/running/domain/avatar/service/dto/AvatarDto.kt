@@ -8,13 +8,15 @@ class AvatarDto(
     val userId: Long,
     val isMain: Boolean,
     val hairColor: String,
-    val avatarItemDtoList: List<AvatarItemDto>
+    val avatarItemDtoList: List<AvatarItemDto>,
+    val expiredItemIds: List<Long> = emptyList()
 ) {
-    constructor(avatar: Avatar, avatarUserItems: List<AvatarUserItem>): this(
+    constructor(avatar: Avatar, avatarUserItems: List<AvatarUserItem>, expiredItemIds: List<Long> = emptyList()): this(
         id = avatar.id,
         userId = avatar.user.id,
         isMain = avatar.isMain,
         hairColor = avatar.hairColor,
-        avatarUserItems.map { AvatarItemDto(it) }
+        avatarItemDtoList = avatarUserItems.map { AvatarItemDto(it) },
+        expiredItemIds = expiredItemIds
     )
 }
