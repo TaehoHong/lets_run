@@ -1,5 +1,6 @@
 package com.example.running.domain.league.repository
 
+import com.example.running.domain.league.entity.BotAvatar
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.QLeagueParticipant
 import com.example.running.domain.league.entity.QLeagueParticipant.Companion.leagueParticipant
@@ -37,7 +38,8 @@ data class LeagueRankingRow(
     override val itemId: Long?,
     override val itemName: String?,
     override val itemTypeId: Short?,
-    override val unityFilePath: String?
+    override val unityFilePath: String?,
+    val botAvatar: BotAvatar? = null,
 ) : LeagueAvatarRow
 
 data class LeagueCurrentAvatarRow(
@@ -57,7 +59,7 @@ interface LeagueParticipantRepository : JpaRepository<LeagueParticipant, Long>, 
         select new com.example.running.domain.league.repository.LeagueRankingRow(
             p.id, u.id, case when p.isBot = true then p.botName else u.nickname end,
             u.profileImageUrl, p.totalDistance, p.isBot, a.id, a.hairColor,
-            i.id, i.name, i.itemType.id, i.unityFilePath
+            i.id, i.name, i.itemType.id, i.unityFilePath, p.botAvatar
         )
         from LeagueParticipant p
         left join p.user u

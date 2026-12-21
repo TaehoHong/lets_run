@@ -4,10 +4,13 @@ import com.example.running.domain.avatar.service.AvatarEquipmentDatabaseTest
 import com.example.running.domain.avatar.service.AvatarService
 import com.example.running.domain.league.repository.LeagueParticipantRepository
 import com.example.running.domain.league.controller.LeagueController
+import com.example.running.domain.league.entity.BotAvatar
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.league.entity.LeagueTier
 import com.example.running.domain.league.enums.LeagueTierType
+import com.example.running.domain.league.enums.BotType
+import com.example.running.domain.league.enums.PromotionStatus
 import com.example.running.domain.league.repository.LeagueRankRepository
 import com.example.running.domain.league.repository.LeagueSessionRepository
 import com.example.running.domain.running.entity.RunningRecord
@@ -38,6 +41,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 
 @EnabledIfEnvironmentVariable(named = "AVATAR_EQUIPMENT_TEST_DB_URL", matches = "jdbc:mariadb://127[.]0[.]0[.]1:[0-9]+/test_avatar")
 @SpringJUnitConfig(LeagueSessionDatabaseTest.Config::class)
@@ -53,10 +57,41 @@ class LeagueSessionDatabaseTest @Autowired constructor(
         RunningRecordRepository::class])
     @Import(AvatarEquipmentDatabaseTest.Config::class, LeagueService::class, LeagueSessionService::class,
         UserLeagueInfoService::class, LeagueParticipantService::class, LeagueRankChangeService::class,
-        LeagueRankRepository::class)
+        LeagueRankRepository::class, BotAvatarService::class)
     class Config
 
     @PersistenceContext private lateinit var em: EntityManager
+
+    @Test
+    @Transactional
+    fun `a stored bot outfit is returned in both active and finalized rankings`() {
+        val runner = User(0).also(em::persist)
+        val now = OffsetDateTime.now(ZoneOffset.UTC)
+        val session = LeagueSession(tier = em.getReference(LeagueTier::class.java, LeagueTierType.BRONZE.id),
+            startDatetime = now.minusHours(1), endDatetime = now.plusHours(1)).also(em::persist)
+        val participant = LeagueParticipant(leagueSession = session, user = runner).also(em::persist)
+        val outfit = BotAvatar(itemId("New_Hair_06"), itemId("New_Cloth_10"), itemId("New_Pant_02"), null, "#4169E1")
+        val bot = LeagueParticipant.createBot(session, 1200, BotType.PACER, "태호군-a7k2m9", botAvatar = outfit)
+            .also(em::persist)
+        em.flush()
+        em.clear()
+
+        assertEquals(outfit, participants.findById(bot.id).orElseThrow().botAvatar)
+        val current = assertNotNull(league.getCurrentLeague(runner.id)).participants.single { it.isBot }
+        assertEquals("태호군-a7k2m9", current.nickname)
+        val appearance = assertNotNull(current.avatar)
+        assertEquals("#4169E1", appearance.hairColor)
+        assertEquals(listOf("New_Hair_06", "New_Cloth_10", "New_Pant_02"), appearance.equippedItems.map { it.name })
+
+        em.find(LeagueSession::class.java, session.id).finalize()
+        em.find(LeagueParticipant::class.java, participant.id).setResult(2, PromotionStatus.MAINTAINED)
+        em.flush()
+        val result = league.getResult(runner.id, participant.id).participants.single { it.isBot }
+        assertEquals(appearance, result.avatar)
+    }
+
+    private fun itemId(name: String): Long =
+        jdbc.queryForObject("SELECT id FROM item WHERE name = ?", Long::class.java, name)!!
 
     @Test
     @Transactional

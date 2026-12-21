@@ -9,11 +9,11 @@ import com.example.running.domain.user.entity.UserAccount
 import com.example.running.domain.user.service.UserAccountService
 import com.example.running.domain.user.service.UserAgreementService
 import com.example.running.domain.user.service.UserService
+import com.example.running.domain.user.service.generateDefaultNickname
 import com.example.running.exception.ApiError
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
-import java.util.*
 
 
 @Service
@@ -40,7 +40,7 @@ class UserSignUpService(
         return oAuthAccountInfo.let {
             UserCreationDto(
                 email = it.email,
-                nickname = it.nickname?:generateNickname(),
+                nickname = it.nickname ?: generateDefaultNickname(),
                 accountType = accountType,
             )
         }.also {
@@ -52,9 +52,5 @@ class UserSignUpService(
             userAccountService.getByEmailAndAccountType(it.email, accountType)
                 ?: run { throw RuntimeException(ApiError.NOT_FOUND_USER_ACCOUNT.message) }
         }
-    }
-
-    private fun generateNickname(): String {
-        return "태호군#" + UUID.randomUUID().toString().substring(0, 5)
     }
 }

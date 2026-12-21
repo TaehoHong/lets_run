@@ -5,6 +5,7 @@ import com.example.running.domain.league.entity.LeagueSession
 import com.example.running.domain.league.enums.BotType
 import com.example.running.domain.league.enums.LeagueTierType
 import com.example.running.domain.league.repository.LeagueParticipantRepository
+import com.example.running.domain.user.service.generateDefaultNickname
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
@@ -20,7 +21,7 @@ private val logger = KotlinLogging.logger {}
 class BotManagementService(
     private val leagueSessionService: LeagueSessionService,
     private val leagueParticipantRepository: LeagueParticipantRepository,
-    private val botNameGenerator: BotNameGenerator,
+    private val botAvatars: BotAvatarService,
     private val rankChanges: LeagueRankChangeService,
 ) {
     companion object {
@@ -121,15 +122,17 @@ class BotManagementService(
     ) {
         val targetDistance = BotBalancePolicy.targetDistanceForTier(tierType)
         val promotionCutDistance = BotBalancePolicy.promotionCutDistance(targetDistance)
+        val avatarCandidates = botAvatars.candidatesByType()
 
         // PACER 봇 추가
         repeat(pacerCount) {
             val finalDistance = BotBalancePolicy.pacerFinalDistance(promotionCutDistance)
             val currentDistance = calculateInitialBotDistance(finalDistance, elapsedHours)
-            val botName = botNameGenerator.generate()
+            val botName = generateDefaultNickname()
             val slot = Random.nextInt(0, TOTAL_SLOTS)
 
-            val bot = LeagueParticipant.createBot(session, currentDistance, BotType.PACER, botName, slot)
+            val bot = LeagueParticipant.createBot(session, currentDistance, BotType.PACER, botName, slot,
+                botAvatars.choose(avatarCandidates))
             leagueParticipantRepository.save(bot)
         }
 
@@ -137,10 +140,11 @@ class BotManagementService(
         repeat(competitorCount) {
             val finalDistance = BotBalancePolicy.competitorFinalDistance(targetDistance)
             val currentDistance = calculateInitialBotDistance(finalDistance, elapsedHours)
-            val botName = botNameGenerator.generate()
+            val botName = generateDefaultNickname()
             val slot = Random.nextInt(0, TOTAL_SLOTS)
 
-            val bot = LeagueParticipant.createBot(session, currentDistance, BotType.COMPETITOR, botName, slot)
+            val bot = LeagueParticipant.createBot(session, currentDistance, BotType.COMPETITOR, botName, slot,
+                botAvatars.choose(avatarCandidates))
             leagueParticipantRepository.save(bot)
         }
     }

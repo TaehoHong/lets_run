@@ -1,5 +1,6 @@
 package com.example.running.domain.league.controller
 
+import com.example.running.domain.league.service.BotAvatarService
 import com.example.running.domain.league.repository.LeagueRankEntry
 import com.example.running.domain.league.service.LeagueRankChangeService
 import com.example.running.domain.league.service.LeagueRankSnapshot
@@ -47,7 +48,8 @@ class LeagueParticipantControllerDistanceTest {
     )
     private val participant = LeagueParticipant(id = 11, leagueSession = session, user = user)
     private val rankChanges = mock(LeagueRankChangeService::class.java)
-    private val participantService = LeagueParticipantService(participantRepository, rankChanges)
+    private val participantService = LeagueParticipantService(participantRepository, rankChanges,
+        mock(BotAvatarService::class.java))
     private val leagueService = LeagueService(
         sessionService, participantService, userInfoService, participantRepository, userRepository, recordRepository
     )

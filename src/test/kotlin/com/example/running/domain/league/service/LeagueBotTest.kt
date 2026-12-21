@@ -1,5 +1,8 @@
 package com.example.running.domain.league.service
 
+import com.example.running.domain.avatar.entity.Item
+import com.example.running.domain.avatar.entity.ItemType
+import com.example.running.domain.avatar.repository.ItemRepository
 import com.example.running.domain.common.dto.CursorResult
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
@@ -16,13 +19,15 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class LeagueBotTest {
     private val sessions = mock(LeagueSessionService::class.java)
     private val participants = mock(LeagueParticipantRepository::class.java)
     private val changes = mock(LeagueRankChangeService::class.java)
-    private val service = BotManagementService(sessions, participants, BotNameGenerator(), changes)
+    private val items = mock(ItemRepository::class.java)
+    private val service = BotManagementService(sessions, participants, BotAvatarService(items), changes)
     private val monday = OffsetDateTime.parse("2026-12-06T15:00:00Z")
     private val session = LeagueSession(2, LeagueTier(LeagueTierType.BRONZE), monday, monday.plusWeeks(1).minusSeconds(1))
     private val runner = LeagueRankEntry(1, 7, 1000, false)
@@ -52,8 +57,22 @@ class LeagueBotTest {
     fun `a late Sunday first fill uses full distance for pacers`() {
         val bots = injectAt(listOf(session.createdDatetime.plusDays(6)))
         assertEquals(19, bots.size)
+        assertTrue(bots.all { it.botName?.matches(Regex("태호군-[a-z0-9]{6}")) == true })
         assertEquals(6, bots.count { it.botType == BotType.PACER })
         assertTrue(bots.filter { it.botType == BotType.PACER }.all { it.totalDistance in 6669L..7371L })
+    }
+
+    @Test
+    fun `both bot types save an outfit from the active catalog when they join`() {
+        `when`(items.findActiveEquipment()).thenReturn(listOf(
+            Item(11, ItemType(1, "HAIR"), "Normal_Hair9", "Hair/", "Hair/", 0),
+            Item(22, ItemType(2, "CLOTH"), "New_Cloth_10", "Cloth/", "Cloth/", 0),
+            Item(33, ItemType(3, "PANT"), "New_Pant_02", "Pant/", "Pant/", 0),
+            Item(44, ItemType(4, "SHOE"), "New_Shoe_02", "Shoe/", "Shoe/", 0),
+        ))
+        val bots = injectAt(listOf(session.createdDatetime.plusDays(6)))
+        assertEquals(setOf(BotType.PACER, BotType.COMPETITOR), bots.map { it.botType }.toSet())
+        assertEquals(setOf(listOf(11L, 22L, 33L, 44L)), bots.map { assertNotNull(it.botAvatar).itemIds() }.toSet())
     }
 
     @Test

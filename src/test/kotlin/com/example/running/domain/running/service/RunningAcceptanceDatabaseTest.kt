@@ -1,5 +1,6 @@
 package com.example.running.domain.running.service
 
+import com.example.running.domain.league.service.BotAvatarService
 import com.example.running.config.properties.GarminProperties
 import com.example.running.domain.garmin.repository.GarminConnection
 import com.example.running.domain.garmin.repository.GarminConnectionStatus
@@ -254,7 +255,7 @@ class RunningAcceptanceDatabaseTest {
             RepositoryFragments.just(QLeagueParticipantRepositoryImpl(JPAQueryFactory(em))))
         val events = CopyOnWriteArrayList<LeagueRankDropped>()
         val service = LeagueParticipantService(participants, LeagueRankChangeService(LeagueRankRepository(jdbc), participants,
-            ApplicationEventPublisher { events += it as LeagueRankDropped }))
+            ApplicationEventPublisher { events += it as LeagueRankDropped }), mock(BotAvatarService::class.java))
         val readCommitted = TransactionTemplate(checkNotNull(transaction.transactionManager)).apply {
             isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED
         }

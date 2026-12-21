@@ -1,5 +1,6 @@
 package com.example.running.domain.league.service
 
+import com.example.running.domain.avatar.repository.ItemRepository
 import com.example.running.domain.league.controller.dto.CurrentLeagueResponse
 import com.example.running.domain.league.controller.dto.LeagueResultResponse
 import com.example.running.domain.league.enums.LeagueTierType
@@ -23,7 +24,8 @@ class LeagueParticipantAvatarTest {
     @Test
     fun `legacy rankings omit only the unsupported layer`() {
         val repository = mock(LeagueParticipantRepository::class.java)
-        val service = LeagueParticipantService(repository, mock(LeagueRankChangeService::class.java))
+        val service = LeagueParticipantService(repository, mock(LeagueRankChangeService::class.java),
+            BotAvatarService(mock(ItemRepository::class.java)))
         val runner = LeagueRankingRow(11, 7, "runner", null, 800, false, 9, "#123456",
             20, "Normal_Hair9", 1, "Hair/")
         `when`(repository.findRankingRows(42)).thenReturn(listOf(
@@ -44,7 +46,8 @@ class LeagueParticipantAvatarTest {
     @Test
     fun `current and result rankings keep one rank per participant and expose only equipped appearance`() {
         val repository = mock(LeagueParticipantRepository::class.java)
-        val service = LeagueParticipantService(repository, mock(LeagueRankChangeService::class.java))
+        val service = LeagueParticipantService(repository, mock(LeagueRankChangeService::class.java),
+            BotAvatarService(mock(ItemRepository::class.java)))
         val runner = LeagueRankingRow(11, 7, "runner", null, 800, false, 9, "#123456",
             20, "Hair", 1, "Hair/")
         val missing = LeagueRankingRow(13, 8, "guest", null, 500, false, null, null,

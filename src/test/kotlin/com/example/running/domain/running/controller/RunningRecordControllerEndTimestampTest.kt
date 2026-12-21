@@ -1,5 +1,6 @@
 package com.example.running.domain.running.controller
 
+import com.example.running.domain.league.service.BotAvatarService
 import com.example.running.domain.league.repository.LeagueRankEntry
 import com.example.running.domain.league.service.LeagueRankChangeService
 import com.example.running.domain.league.service.LeagueRankSnapshot
@@ -72,7 +73,8 @@ class RunningRecordControllerEndTimestampTest {
     private val participant = LeagueParticipant(id = 11, leagueSession = session, user = record.user)
     private val rankChanges = mock(LeagueRankChangeService::class.java)
     private val leagueService = LeagueService(
-        sessionService, LeagueParticipantService(participantRepository, rankChanges), userLeagueInfoService,
+        sessionService, LeagueParticipantService(participantRepository, rankChanges,
+            mock(BotAvatarService::class.java)), userLeagueInfoService,
         participantRepository, userRepository, repository
     )
     private val controller = RunningRecordController(

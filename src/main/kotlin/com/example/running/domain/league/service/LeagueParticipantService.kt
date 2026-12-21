@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional
 class LeagueParticipantService(
     private val leagueParticipantRepository: LeagueParticipantRepository,
     private val rankChanges: LeagueRankChangeService,
+    private val botAvatars: BotAvatarService,
 ) {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
@@ -56,7 +57,9 @@ class LeagueParticipantService(
     @Transactional(readOnly = true)
     fun getRankedParticipants(sessionId: Long, currentUserId: Long? = null): List<LeagueParticipantDto> {
         // 참가자별 착장 행을 먼저 묶어 아이템 수와 관계없이 기존 순위를 유지한다.
-        return leagueParticipantRepository.findRankingRows(sessionId)
+        val rankingRows = leagueParticipantRepository.findRankingRows(sessionId)
+        val botOutfits = botAvatars.resolve(rankingRows.mapNotNull { it.botAvatar }.toSet())
+        return rankingRows
             .groupBy { it.id }.values.mapIndexed { index, rows ->
                 val participant = rows.first()
                 LeagueParticipantDto(
@@ -68,7 +71,7 @@ class LeagueParticipantService(
                     rank = index + 1,
                     isBot = participant.isBot,
                     isMe = currentUserId != null && participant.userId == currentUserId,
-                    avatar = currentAvatar(rows)
+                    avatar = if (participant.isBot) participant.botAvatar?.let(botOutfits::get) else currentAvatar(rows)
                 )
             }
     }

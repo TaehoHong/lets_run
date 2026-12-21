@@ -14,6 +14,9 @@ interface ItemRepository: JpaRepository<Item, Long>, QItemRepository {
 
     @Query(value = "SELECT * FROM item WHERE is_active = 1 AND is_default = 1 LOCK IN SHARE MODE", nativeQuery = true)
     fun findActiveDefaults(): List<Item>
+
+    @Query("SELECT i FROM Item i WHERE i.active = true AND i.itemType.id IN (1, 2, 3, 4)")
+    fun findActiveEquipment(): List<Item>
 }
 
 

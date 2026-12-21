@@ -6,6 +6,8 @@ import com.example.running.domain.league.enums.PromotionStatus
 import com.example.running.domain.user.entity.User
 import jakarta.persistence.*
 import org.hibernate.annotations.ColumnDefault
+import org.hibernate.annotations.JdbcTypeCode
+import org.hibernate.type.SqlTypes
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -65,7 +67,11 @@ class LeagueParticipant(
     val scheduledUpdateSlot: Int? = null,
 
     @Column(name = "last_bot_update_date", columnDefinition = "DATE")
-    var lastBotUpdateDate: LocalDate? = null
+    var lastBotUpdateDate: LocalDate? = null,
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "bot_avatar", columnDefinition = "json", updatable = false)
+    val botAvatar: BotAvatar? = null,
 
 ) : BaseDatetime() {
 
@@ -128,7 +134,8 @@ class LeagueParticipant(
             distance: Long,
             botType: BotType,
             botName: String,
-            scheduledUpdateSlot: Int? = null
+            scheduledUpdateSlot: Int? = null,
+            botAvatar: BotAvatar? = null,
         ): LeagueParticipant {
             return LeagueParticipant(
                 leagueSession = leagueSession,
@@ -138,7 +145,8 @@ class LeagueParticipant(
                 isBot = true,
                 botType = botType,
                 botName = botName,
-                scheduledUpdateSlot = scheduledUpdateSlot
+                scheduledUpdateSlot = scheduledUpdateSlot,
+                botAvatar = botAvatar,
             )
         }
 

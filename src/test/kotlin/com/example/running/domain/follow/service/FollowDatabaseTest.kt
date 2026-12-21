@@ -1,5 +1,6 @@
 package com.example.running.domain.follow.service
 
+import com.example.running.domain.league.service.BotAvatarService
 import com.example.running.domain.activitylog.service.ActivityLogRetentionService
 import com.example.running.domain.auth.entity.OAuthToken
 import com.example.running.domain.auth.service.AppleTokenRevokeService
@@ -68,7 +69,7 @@ class FollowDatabaseTest @Autowired constructor(
     @EnableJpaRepositories(basePackageClasses = [LeagueSessionRepository::class, UserRepository::class,
         RunningRecordRepository::class])
     @Import(AvatarEquipmentDatabaseTest.Config::class, FollowService::class, LeagueParticipantService::class,
-        UserService::class)
+        UserService::class, BotAvatarService::class)
     class Config {
         @Bean fun sessions(repo: LeagueSessionRepository): LeagueSessionService = FixedSeasonService(repo)
 
