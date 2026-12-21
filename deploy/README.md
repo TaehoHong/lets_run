@@ -1,5 +1,13 @@
 # 백엔드 수동 배포
 
+## 로컬에서 개발 서버에 배포
+
+백엔드 저장소에서 `./deploy/deploy-dev.sh`를 실행한다. JDK 17로 Gradle 테스트를 통과한 뒤 JAR를 빌드하고 개발 서버에 SCP로 전송한다. 서버에서 체크섬을 확인하고 이전 JAR를 백업한 뒤 설치된 `blue-green-deploy.sh`로 전환한다. 로그인 리소스는 기존 로컬 `src/main/resources/credentials/`와 서버 환경을 사용한다.
+
+기본 SSH 대상은 `taeho@192.168.0.139`, 포트는 `300`이다. 등록된 SSH 호스트 키와 배포 계정의 sudo 권한을 사용한다. 다른 개발 주소가 필요하면 `RUNTAEHO_DEV_SSH_TARGET`, `RUNTAEHO_DEV_SSH_PORT`를 지정한다. 기존 SSH 연결을 재사용할 때는 `RUNTAEHO_DEV_SSH_SOCKET`을 지정한다.
+
+## GitHub에서 운영 배포
+
 [Actions](https://github.com/TaehoHong/lets_run/actions/workflows/backend.yml)에서 **Run workflow → main**을 선택한다. **Run workflow를 누르면 운영 배포가 시작된다.** Gradle 빌드와 테스트가 성공하면 JAR을 전송한다. push만으로는 실행되지 않는다.
 
 ## production 환경 설정
