@@ -208,6 +208,78 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     }
 
     @Test
+    fun `expired equipment uses the first valid owned catalog entry without changing other slots`() {
+        val old = item("New_Cloth_10")
+        val eligible = jdbc.queryForList(
+            "SELECT id FROM item WHERE item_type_id=2 AND is_active=1 AND id<>? AND name NOT IN ('New_Cloth_04') ORDER BY catalog_no",
+            Long::class.java, old)
+        eligible.take(4).reversed().forEach {
+            jdbc.update("INSERT INTO user_item(user_id,item_id,is_enabled) VALUES (?,?,1)", me.id, it)
+        }
+        jdbc.update("UPDATE user_item SET is_enabled=0 WHERE user_id=? AND item_id=?", me.id, eligible[0])
+        jdbc.update("UPDATE user_item SET is_expired=1 WHERE user_id=? AND item_id=?", me.id, eligible[1])
+        jdbc.update("UPDATE user_item SET expire_datetime='2020-01-01' WHERE user_id=? AND item_id=?", me.id, old)
+        val path = "/api/v1/avatars/$avatar/replace-expired"
+        mvc.perform(get("/api/v1/avatars/main").header("X-Avatar-Assets", client))
+            .andExpect(jsonPath("$.nextExpiryInMs").value(0))
+        mvc.perform(post(path).header("X-Avatar-Assets", client)).andExpect(status().isOk)
+            .andExpect(jsonPath("$.expiredItemIds[0]").value(old))
+            .andExpect(jsonPath("$.replacements[0].replacementItemId").value(eligible[2]))
+            .andExpect(jsonPath("$.replacements[0].expiredNames.ko").isNotEmpty)
+            .andExpect(jsonPath("$.replacements[0].replacementNames.ja").isNotEmpty)
+            .andExpect(jsonPath("$.avatarItems.length()").value(defaults))
+        mvc.perform(post(path).header("X-Avatar-Assets", client)).andExpect(status().isOk)
+            .andExpect(jsonPath("$.expiredItemIds.length()").value(0))
+        assertEquals(eligible[2], service.getMainAvatar(me.id).avatarItemDtoList.single { it.itemTypeDto.id.toInt() == 2 }.itemId)
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM user_point_history WHERE user_id=?", Int::class.java, me.id))
+    }
+
+    @Test
+    fun `full outfit save replaces expired shirt while keeping dye and explicitly removed slots empty`() {
+        val old = item("New_Cloth_10")
+        val next = item("New_Cloth_01")
+        jdbc.update("INSERT INTO user_item(user_id,item_id,is_enabled) VALUES (?,?,1)", me.id, next)
+        jdbc.update("UPDATE user_item SET is_expired=1 WHERE user_id=? AND item_id=?", me.id, old)
+        mvc.perform(put("/api/v1/avatars/$avatar").header("X-Avatar-Assets", client)
+            .contentType("application/json").content("""{"itemIds":[$old],"hairColor":"#AABBCC"}"""))
+            .andExpect(status().isOk).andExpect(jsonPath("$.avatarItems.length()").value(1))
+            .andExpect(jsonPath("$.avatarItems[0].id").value(next))
+            .andExpect(jsonPath("$.hairColor").value("#AABBCC"))
+            .andExpect(jsonPath("$.replacements[0].expiredItemId").value(old))
+        assertEquals(listOf(next), service.getMainAvatar(me.id).avatarItemDtoList.map { it.itemId })
+    }
+
+    @Test
+    fun `concurrent shoe expiry equips the default once and removes a second slot with no alternative`() {
+        assumeTrue(split)
+        val red = item("New_Shoe_07")
+        val pants = item("New_Pant_02")
+        jdbc.update("INSERT INTO user_item(user_id,item_id,is_enabled) VALUES (?,?,1)", me.id, red)
+        service.addOrChangeItems(me.id, avatar, listOf(red), "#9370DB")
+        jdbc.update("UPDATE user_item SET expire_datetime='2099-01-01' WHERE user_id=? AND item_id=?", me.id, red)
+        assertEquals(true, service.getMainAvatar(me.id).nextExpiryInMs!! > 0L)
+        jdbc.update("UPDATE user_item SET is_expired=1 WHERE user_id=? AND item_id IN (?,?)", me.id, red, pants)
+        assertFailsWith<ApiException> { service.replaceExpired(other.id, avatar) }
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val barrier = CyclicBarrier(2)
+            val calls = List(2) {
+                pool.submit<Int> {
+                    barrier.await(5, TimeUnit.SECONDS)
+                    service.replaceExpired(me.id, avatar).replacements.size
+                }
+            }
+            assertEquals(listOf(0, 2), calls.map { it.get(10, TimeUnit.SECONDS) }.sorted())
+        } finally {
+            pool.shutdownNow()
+        }
+        val saved = service.getMainAvatar(me.id)
+        assertEquals("#9370DB", saved.hairColor)
+        assertEquals(setOf("Normal_Hair9", "New_Cloth_10", "New_Shoe_02"), saved.avatarItemDtoList.map { it.name }.toSet())
+        assertEquals(null, saved.nextExpiryInMs)
+    }
+
+    @Test
     fun `a shirt owned only by another runner cannot replace my shirt or dye`() {
         val shirt = item("New_Cloth_01")
         jdbc.update("INSERT INTO user_item(user_id,item_id,is_enabled) VALUES (?,?,1)", other.id, shirt)

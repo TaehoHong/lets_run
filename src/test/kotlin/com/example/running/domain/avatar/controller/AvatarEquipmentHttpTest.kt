@@ -75,7 +75,7 @@ class AvatarEquipmentHttpTest {
         listOf(
             post("/api/v1/user-items").content(body), put(avatar).content(body),
             post("$avatar/items").content(body), put("$avatar/hair-color").content("#112233"),
-            delete("$avatar/items/31"), delete("$avatar/items")
+            post("$avatar/replace-expired"), delete("$avatar/items/31"), delete("$avatar/items")
         ).forEach {
             mvc.perform(it.contentType(MediaType.APPLICATION_JSON)).andExpect(status().`is`(426))
                 .andExpect(jsonPath("$.message").isNotEmpty)

@@ -8,6 +8,9 @@ import com.example.running.domain.avatar.controller.dto.ItemSort
 import com.example.running.domain.avatar.controller.dto.ItemTier
 import com.example.running.domain.avatar.controller.dto.ItemTypeResponse
 import com.example.running.domain.avatar.controller.dto.SortDirection
+import com.example.running.domain.app.service.AppVersionService
+import com.example.running.domain.avatar.service.AvatarService
+import com.example.running.domain.avatar.service.AvatarUserItemService
 import com.example.running.domain.avatar.service.ItemService
 import com.example.running.domain.avatar.service.dto.ItemDto
 import com.example.running.domain.avatar.service.dto.ItemTypeDto
@@ -38,6 +41,7 @@ import org.springframework.mock.web.MockServletContext
 import org.springframework.test.context.support.TestPropertySourceUtils
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder
@@ -51,6 +55,9 @@ class ItemCatalogHttpTest {
     class TestConfiguration {
         @Bean fun mapper(): ObjectMapper = jacksonObjectMapper()
         @Bean fun items(): ItemService = mock(ItemService::class.java)
+        @Bean fun avatars(): AvatarService = mock(AvatarService::class.java)
+        @Bean fun equipped(): AvatarUserItemService = mock(AvatarUserItemService::class.java)
+        @Bean fun versions(): AppVersionService = mock(AppVersionService::class.java)
         @Bean fun tokens(): TokenService = mock(TokenService::class.java)
     }
 
@@ -69,6 +76,7 @@ class ItemCatalogHttpTest {
                 TestConfiguration::class.java, SecurityConfig::class.java, AuthenticationFilter::class.java,
                 JwtAuthenticationEntryPoint::class.java, CustomAccessDeniedHandler::class.java,
                 ItemController::class.java, ItemCatalogController::class.java, ControllerAdvice::class.java,
+                AvatarController::class.java,
             )
             refresh()
         }
@@ -85,6 +93,14 @@ class ItemCatalogHttpTest {
 
     @AfterEach
     fun cleanup() = context.close()
+
+    @Test
+    fun `only signed in callers reach the expiry version check`() {
+        val path = "/api/v1/avatars/42/replace-expired"
+        mvc.perform(post(path)).andExpect(status().isUnauthorized)
+        mvc.perform(post(path).header("Authorization", "Bearer runner"))
+            .andExpect(status().`is`(426)).andExpect(jsonPath("$.code").value("APP_UPDATE_REQUIRED"))
+    }
 
     @Test
     fun `anonymous callers cannot read any of the three endpoints`() {

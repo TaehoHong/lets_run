@@ -29,6 +29,12 @@ class AvatarController(
         )
     }
 
+    @PostMapping("/{id}/replace-expired")
+    fun replaceExpired(@PathVariable id: Long, @RequestHeader headers: HttpHeaders): AvatarResponse {
+        appVersionService.requireItemVersion(headers)
+        return authenticateWithUser { userId -> AvatarResponse(avatarService.replaceExpired(userId, id)) }
+    }
+
     @ApiResponse(description = "아바타의 아이템 변경")
     @PutMapping("/{id}")
     fun put(

@@ -31,8 +31,16 @@ class AvatarService(
         val avatar = avatarRepository.findByUserIdAndIsMain(userId, true)
             ?: throw ApiException("Avatar not found", HttpStatus.NOT_FOUND)
 
-        return AvatarDto(
-            avatar, avatarUserItemService.getAllByAvatarId(avatar.id))
+        return AvatarDto(avatar, avatarUserItemService.getAllByAvatarId(avatar.id),
+            nextExpiryInMs = avatarUserItemService.nextExpiryInMs(avatar.id))
+    }
+
+    @Transactional(rollbackFor = [Exception::class])
+    fun replaceExpired(userId: Long, avatarId: Long): AvatarDto {
+        val avatar = ownedAvatar(userId, avatarId)
+        val changes = avatarUserItemService.replaceExpired(userId, avatarId)
+        return AvatarDto(avatar, avatarUserItemService.getAllByAvatarId(avatarId), changes,
+            nextExpiryInMs = avatarUserItemService.nextExpiryInMs(avatarId))
     }
 
     private fun saveAvatar(userId: Long, isMain: Boolean): Avatar {

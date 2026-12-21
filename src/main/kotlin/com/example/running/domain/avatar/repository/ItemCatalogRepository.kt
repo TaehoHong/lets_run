@@ -82,6 +82,13 @@ class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
         }
     }
 
+    fun displayNames(itemId: Long): Map<String, String> = jdbc.query(
+        """SELECT l.code, tr.display_name FROM item_translation tr
+           JOIN language l ON l.id = tr.language_id
+           WHERE tr.item_id = :id AND l.is_enabled = 1 AND l.code IN ('ko','ja')""",
+        mapOf("id" to itemId)
+    ) { rs, _ -> rs.getString("code") to rs.getString("display_name") }.toMap()
+
     fun countByItemType(userId: Long): List<ItemCatalogTypeProgressResponse> = jdbc.query(
         """
         SELECT t.id, t.name, COUNT(i.id) AS total_count, SUM($IS_OWNED) AS owned_count

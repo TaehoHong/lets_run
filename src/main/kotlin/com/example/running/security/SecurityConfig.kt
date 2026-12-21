@@ -70,6 +70,7 @@ class SecurityConfig(
                 authorizeHttpRequests.requestMatchers("/api/v1/avatars/*").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.PUT, "/api/v1/avatars/*").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/avatars/*/items").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/avatars/*/replace-expired").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/avatars/*/items/*").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/avatars/*/items").authenticated()
 
