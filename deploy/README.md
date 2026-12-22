@@ -6,6 +6,14 @@
 
 기본 SSH 대상은 `taeho@192.168.0.139`, 포트는 `300`이다. 등록된 SSH 호스트 키와 배포 계정의 sudo 권한을 사용한다. 다른 개발 주소가 필요하면 `RUNTAEHO_DEV_SSH_TARGET`, `RUNTAEHO_DEV_SSH_PORT`를 지정한다. 기존 SSH 연결을 재사용할 때는 `RUNTAEHO_DEV_SSH_SOCKET`을 지정한다.
 
+## 로컬·개발 테스트 계정 로그인
+
+테스트 서버에서 `SPRING_PROFILES_ACTIVE=dev,test-login`을 설정한다. 로컬에서 기본 설정을 사용하면 `local,test-login`을 지정한다. `prod` 또는 `production`이 활성화된 서버에서는 경로를 등록하지 않는다.
+
+`htpasswd -nB -C 11 runner-a@example.test`를 실행해 프롬프트에 테스트 비밀번호를 입력한다. 출력의 콜론 뒤 BCrypt 해시를 개발 서버 전용 `RUNTAEHO_TEST_LOGIN_ACCOUNTS` 환경 변수에 JSON으로 등록한다. 이메일은 소문자로 입력한다. 여러 계정의 예시 형식은 `{"runner-a@example.test":"<BCrypt 해시 A>","runner-b@example.test":"<BCrypt 해시 B>"}`다. 셸에서 설정할 때는 JSON 전체를 작은따옴표로 감싸 해시의 `$`를 보존한다. 로컬·개발 앱의 `이메일로 로그인`에서 등록한 이메일과 비밀번호를 입력하면 된다.
+
+첫 로그인은 기존 `SELF` 계정 타입으로 회원을 생성하고 기본 아바타·포인트·약관을 초기화한다. 같은 이메일로 다시 로그인하면 같은 회원으로 연결되며 같은 이메일의 OAuth 계정은 별도 회원이다. 등록을 제거한 이메일은 서버 재시작 이후 새 이메일 로그인에서 거절된다.
+
 ## GitHub에서 운영 배포
 
 [Actions](https://github.com/TaehoHong/lets_run/actions/workflows/backend.yml)에서 **Run workflow → main**을 선택한다. **Run workflow를 누르면 운영 배포가 시작된다.** Gradle 빌드와 테스트가 성공하면 JAR을 전송한다. push만으로는 실행되지 않는다.

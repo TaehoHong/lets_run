@@ -56,6 +56,7 @@ class OAuthService(
         return when (accountType) {
             AccountTypeName.GOOGLE -> oAuthProperties.google
             AccountTypeName.APPLE -> oAuthProperties.apple
+            AccountTypeName.SELF -> error("Unsupported OAuth provider")
         }
     }
 
@@ -63,6 +64,7 @@ class OAuthService(
         return when (accountType) {
             AccountTypeName.GOOGLE -> CredentialProperties.googleCredential
             AccountTypeName.APPLE -> appleClientSecretService.getCredential()
+            AccountTypeName.SELF -> error("Unsupported OAuth provider")
         }
     }
 }

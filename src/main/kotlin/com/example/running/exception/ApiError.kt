@@ -7,6 +7,7 @@ enum class ApiError(val status: HttpStatus, val message: String, val code: Strin
 
     //Auth
     NOT_AUTHORIZED(HttpStatus.FORBIDDEN, "Not authorized"),
+    INVALID_TEST_LOGIN(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호를 확인해주세요.", "INVALID_TEST_LOGIN"),
 
     BAD_REQUEST_FIELD_VALID_ERROR(HttpStatus.BAD_REQUEST, "입력값을 확인해주세요."),
     NOT_FOUND_USER_ACCOUNT(HttpStatus.NOT_FOUND, "유저 계정이 존재하지 않습니다."),

@@ -1,5 +1,6 @@
 package com.example.running.exception
 
+import com.example.running.domain.auth.controller.TestLoginController.Companion.TEST_LOGIN_PATH
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -7,6 +8,8 @@ import org.springframework.validation.FieldError
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.servlet.NoHandlerFoundException
+import org.springframework.web.servlet.resource.NoResourceFoundException
 
 @RestControllerAdvice
 class ControllerAdvice {
@@ -45,6 +48,9 @@ class ControllerAdvice {
         if (request.method == "PATCH" && request.requestURI == "/api/v1/users/agreement") {
             return handleApiException(ApiException(ApiError.INVALID_TERM_AGREEMENT))
         }
+        if (request.requestURI == TEST_LOGIN_PATH) {
+            return handleApiException(ApiException(ApiError.BAD_REQUEST_FIELD_VALID_ERROR))
+        }
         return ResponseEntity(ErrorResponse(ex.message ?: "Invalid request"), HttpStatus.INTERNAL_SERVER_ERROR)
     }
 
@@ -70,6 +76,9 @@ class ControllerAdvice {
 
     @ExceptionHandler(Exception::class)
     fun handleException(ex: Exception, request: jakarta.servlet.http.HttpServletRequest): ResponseEntity<ErrorResponse> {
+        if (request.requestURI == TEST_LOGIN_PATH && (ex is NoHandlerFoundException || ex is NoResourceFoundException)) {
+            return ResponseEntity.notFound().build()
+        }
         if (ex is org.springframework.web.HttpMediaTypeNotSupportedException &&
             request.requestURI == "/api/v1/garmin/webhook") {
             return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
