@@ -20,6 +20,7 @@ import com.example.running.security.service.TokenService
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
@@ -268,7 +269,7 @@ class McpAuthorizationHttpTest {
         val image = Base64.getDecoder().decode(encoded).inputStream().use { assertNotNull(ImageIO.read(it)) }
         val pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
         val luminance = RGBLuminanceSource(image.width, image.height, pixels)
-        return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(luminance))).text
+        return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(luminance)), mapOf(DecodeHintType.PURE_BARCODE to true)).text
     }
 
     @Test
