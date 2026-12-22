@@ -177,8 +177,10 @@ class McpHttpTestApplication {
 internal fun startMcpHttpServer(
     vararg properties: String,
     sources: Array<Class<*>> = emptyArray(),
+    beans: Map<String, Any> = emptyMap(),
 ): ServletWebServerApplicationContext =
     SpringApplicationBuilder(McpHttpTestApplication::class.java, *sources)
+        .initializers({ context -> beans.forEach(context.beanFactory::registerSingleton) })
         .run(
             "--server.address=127.0.0.1", "--server.port=0", "--spring.config.name=mcp-http-test",
             "--token.expiration.access=3600", "--token.expiration.refresh=7200",

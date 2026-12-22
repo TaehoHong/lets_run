@@ -26,6 +26,7 @@ internal class McpOAuthService(
     private val settings: McpOAuthSettings,
     private val users: UserRepository,
     private val terms: UserAgreementService,
+    private val connections: McpConnectionRepository,
     private val clock: Clock,
 ) : McpTokenVerifier {
     val issuer = requireNotNull(mcp.authorizationServer).toASCIIString()
@@ -43,7 +44,10 @@ internal class McpOAuthService(
     private val requests = mutableMapOf<String, PendingRequest>()
     private val codeAttempts = mutableMapOf<Long, CodeAttempts>()
     private val codes = mutableMapOf<String, Code>()
-    private val connections = mutableMapOf<ConnectionKey, Connection>()
+
+    // Serializes changes to stored connections. Always taken before [lock], which never spans a database call.
+    private val connectionLock = Any()
+    private val refreshReplays = mutableMapOf<String, RefreshReplay>()
 
     fun client(clientId: String?): RegisteredMcpClient =
         settings.clients[clientId] ?: throw McpOAuthFailure("invalid_client")
@@ -166,7 +170,7 @@ internal class McpOAuthService(
 
     private fun consumeDecision(pending: PendingRequest, decision: Decision): Callback {
         val requestDigest = digest(pending.request)
-        val key = ConnectionKey(requireNotNull(pending.memberId), pending.clientId)
+        val key = McpConnectionKey(requireNotNull(pending.memberId), pending.clientId)
         if (!decision.approved) {
             requests.remove(requestDigest)
             return Callback(pending.clientId, pending.state, null)
@@ -185,98 +189,103 @@ internal class McpOAuthService(
         val hash = code?.takeIf(opaque::matches)?.let(::digest) ?: throw invalidGrant()
         val challenge = digest(verifier)
         val authorization = synchronized(lock) { codeFor(hash, clientId, challenge) }
-        val eligible = eligible(authorization.key.memberId)
-        return synchronized(lock) {
-            if (codeFor(hash, clientId, challenge) !== authorization) throw invalidGrant()
+        val eligible = eligible(authorization.key.userId)
+        return synchronized(connectionLock) {
+            val reused = synchronized(lock) {
+                if (codeFor(hash, clientId, challenge) !== authorization) throw invalidGrant()
+                authorization.used.also { authorization.used = true }
+            }
             if (!eligible) {
                 disconnect(authorization.key)
                 throw invalidGrant()
             }
-            if (authorization.used) {
-                if (connections[authorization.key]?.codeDigest == hash) disconnect(authorization.key)
+            if (reused) {
+                val issued = connections.findByUser(authorization.key.userId).any {
+                    it.key == authorization.key && it.authorizationCodeHash == hash
+                }
+                if (issued) disconnect(authorization.key)
                 throw invalidGrant()
             }
-            if (authorization.key !in connections) requireCapacity(connections.size)
-            authorization.used = true
             val now = now()
-            val connection = Connection(hash, now, now.plusSeconds(CONNECTION_SECONDS))
-            val values = mint(connection)
-            connections[authorization.key] = connection
-            values
+            connections.deleteUnusedSince(now.minusSeconds(IDLE_SECONDS))
+            val tokens = mint(now, now.plusSeconds(IDLE_SECONDS))
+            connections.save(McpConnection(
+                authorization.key, hash, digest(tokens.access), tokens.accessExpiresAt,
+                digest(tokens.refresh), null, now, now, now,
+            ))
+            tokens.response
         }
     }
 
     fun refresh(clientId: String, refresh: String?): Map<String, Any> {
         val hash = refresh?.takeIf(opaque::matches)?.let(::digest) ?: throw invalidGrant()
-        val key = synchronized(lock) {
-            purgeExpired()
-            connections.entries.firstOrNull { (key, connection) ->
-                key.clientId == clientId && connection.ownsRefresh(hash)
-            }?.key ?: throw invalidGrant()
-        }
-        val eligible = eligible(key.memberId)
-        return synchronized(lock) {
-            purgeExpired()
-            val connection = connections[key]?.takeIf { it.ownsRefresh(hash) } ?: throw invalidGrant()
-            if (!eligible || hash in connection.usedRefreshDigests || connection.usedRefreshDigests.size >= MAX_ROTATIONS) {
-                disconnect(key)
+        return synchronized(connectionLock) {
+            val now = now()
+            refreshReplays.values.removeIf { !now.isBefore(it.expiresAt) }
+            val connection = connections.findByRefreshToken(clientId, hash)?.takeIf { now.isBefore(it.expiresAt()) }
+                ?: throw invalidGrant()
+            if (!eligible(connection.key.userId)) {
+                disconnect(connection.key)
                 throw invalidGrant()
             }
-            connection.usedRefreshDigests += hash
-            mint(connection)
+            if (connection.refreshTokenHash != hash) {
+                // Clients may refresh concurrently or retry after losing a response. Later reuse means the token leaked.
+                refreshReplays[hash]?.let { return@synchronized it.response }
+                if (!now.isBefore(connection.tokenIssuedAt.plusSeconds(REPLAY_SECONDS))) disconnect(connection.key)
+                throw invalidGrant()
+            }
+            val tokens = mint(now, connection.expiresAt())
+            val rotated = connections.rotate(
+                connection.key, hash, digest(tokens.access), tokens.accessExpiresAt, digest(tokens.refresh), now,
+            )
+            if (!rotated) throw invalidGrant()
+            refreshReplays[hash] = RefreshReplay(tokens.response, now.plusSeconds(REPLAY_SECONDS))
+            tokens.response
         }
     }
 
     fun list(memberId: Long): List<ConnectionView> {
         requireActive(memberId)
-        return synchronized(lock) {
-            purgeExpired()
-            connections.entries.filter { it.key.memberId == memberId }
-                .sortedBy { it.key.clientId }
-                .map { (key, connection) ->
-                    ConnectionView(
-                        key.clientId, client(key.clientId).name, RUNS_READ,
-                        supportedSources, connection.connectedAt, connection.expiresAt,
-                    )
-                }
-        }
+        val now = now()
+        return connections.findByUser(memberId)
+            .filter { now.isBefore(it.expiresAt()) }
+            .mapNotNull { connection ->
+                val client = settings.clients[connection.key.aiService] ?: return@mapNotNull null
+                ConnectionView(
+                    connection.key.aiService, client.name, RUNS_READ,
+                    supportedSources, connection.connectedAt, connection.expiresAt(),
+                )
+            }
     }
 
     fun revoke(memberId: Long, clientId: String) {
         requireActive(memberId)
-        synchronized(lock) {
-            disconnect(ConnectionKey(memberId, clientId))
-        }
+        synchronized(connectionLock) { disconnect(McpConnectionKey(memberId, clientId)) }
     }
 
     fun revokeToken(clientId: String, token: String?) {
         if (token.isNullOrBlank()) throw McpOAuthFailure("invalid_request")
         if (!opaque.matches(token)) return
         val hash = digest(token)
-        synchronized(lock) {
-            purgeExpired()
-            val key = connections.entries.firstOrNull { (key, connection) ->
-                key.clientId == clientId && (connection.accessDigest == hash || connection.ownsRefresh(hash))
-            }?.key
-            if (key != null) disconnect(key)
+        synchronized(connectionLock) {
+            val connection = connections.findByAccessToken(hash)?.takeIf { it.key.aiService == clientId }
+                ?: connections.findByRefreshToken(clientId, hash)
+            if (connection != null) disconnect(connection.key)
         }
     }
 
     override fun verify(token: String): McpAuthorization {
         if (!opaque.matches(token)) return McpAuthorization.InvalidToken
-        val hash = digest(token)
-        val key = synchronized(lock) {
-            connections.entries.firstOrNull { (_, connection) -> connection.acceptsAccess(hash, now()) }?.key
+        val now = now()
+        val connection = connections.findByAccessToken(digest(token))?.takeIf {
+            it.key.aiService in settings.clients && now.isBefore(it.accessTokenExpiresAt) && now.isBefore(it.expiresAt())
         } ?: return McpAuthorization.InvalidToken
-        val eligible = eligible(key.memberId)
-        return synchronized(lock) {
-            if (connections[key]?.acceptsAccess(hash, now()) != true) return@synchronized McpAuthorization.InvalidToken
-            if (!eligible) {
-                disconnect(key)
-                return@synchronized McpAuthorization.InvalidToken
-            }
-            McpAuthorization.Granted(McpAccess(key.memberId, supportedSources))
+        if (!eligible(connection.key.userId)) {
+            synchronized(connectionLock) { disconnect(connection.key) }
+            return McpAuthorization.InvalidToken
         }
+        if (!now.isBefore(connection.lastUsedAt.plusSeconds(USE_RECORD_SECONDS))) connections.recordUse(connection.key, now)
+        return McpAuthorization.Granted(McpAccess(connection.key.userId, supportedSources))
     }
 
     private fun now(): Instant = clock.instant()
@@ -290,39 +299,30 @@ internal class McpOAuthService(
     private fun codeFor(hash: String, clientId: String, challenge: String): Code {
         purgeExpired()
         return codes[hash]?.takeIf { code ->
-            code.key.clientId == clientId && MessageDigest.isEqual(
+            code.key.aiService == clientId && MessageDigest.isEqual(
                 code.challenge.toByteArray(US_ASCII), challenge.toByteArray(US_ASCII),
             )
         } ?: throw invalidGrant()
     }
 
-    private fun mint(connection: Connection): Map<String, Any> {
-        val access = randomValue()
-        val refresh = randomValue()
-        val now = now()
-        connection.accessDigest = digest(access)
-        connection.refreshDigest = digest(refresh)
-        connection.accessExpiresAt = minOf(now.plusSeconds(ACCESS_SECONDS), connection.expiresAt)
-        return mapOf(
-            "access_token" to access,
-            "token_type" to "Bearer",
-            "expires_in" to (connection.accessExpiresAt.epochSecond - now.epochSecond),
-            "refresh_token" to refresh,
-            "scope" to RUNS_READ,
-        )
-    }
+    private fun McpConnection.expiresAt(): Instant = lastUsedAt.plusSeconds(IDLE_SECONDS)
 
-    private fun disconnect(key: ConnectionKey) {
-        connections.remove(key)
-        codes.values.removeIf { it.key == key }
-        requests.values.removeIf { it.memberId == key.memberId && it.clientId == key.clientId }
+    private fun mint(now: Instant, connectionExpiresAt: Instant): IssuedTokens =
+        IssuedTokens(randomValue(), randomValue(), now, minOf(now.plusSeconds(ACCESS_SECONDS), connectionExpiresAt))
+
+    /** Callers hold [connectionLock]. */
+    private fun disconnect(key: McpConnectionKey) {
+        connections.delete(key)
+        synchronized(lock) {
+            codes.values.removeIf { it.key == key }
+            requests.values.removeIf { it.memberId == key.userId && it.clientId == key.aiService }
+        }
     }
 
     private fun purgeExpired() {
         val now = now()
         requests.values.removeIf { !now.isBefore(it.expiresAt) }
         codes.values.removeIf { !now.isBefore(it.expiresAt) }
-        connections.values.removeIf { !now.isBefore(it.expiresAt) }
     }
 
     private fun eligible(memberId: Long): Boolean =
@@ -357,27 +357,27 @@ internal class McpOAuthService(
 
     private class Decision(val approved: Boolean, val proofDigest: String)
 
-    private class Code(val key: ConnectionKey, val challenge: String, val expiresAt: Instant, var used: Boolean = false)
+    private class Code(val key: McpConnectionKey, val challenge: String, val expiresAt: Instant, var used: Boolean = false)
 
-    private data class ConnectionKey(val memberId: Long, val clientId: String)
-
-    private class Connection(val codeDigest: String, val connectedAt: Instant, val expiresAt: Instant) {
-        lateinit var accessDigest: String
-        lateinit var refreshDigest: String
-        lateinit var accessExpiresAt: Instant
-        val usedRefreshDigests = mutableSetOf<String>()
-
-        fun acceptsAccess(digest: String, now: Instant): Boolean = accessDigest == digest && now.isBefore(accessExpiresAt)
-
-        fun ownsRefresh(digest: String): Boolean = refreshDigest == digest || digest in usedRefreshDigests
+    private class IssuedTokens(val access: String, val refresh: String, now: Instant, val accessExpiresAt: Instant) {
+        val response: Map<String, Any> = mapOf(
+            "access_token" to access,
+            "token_type" to "Bearer",
+            "expires_in" to (accessExpiresAt.epochSecond - now.epochSecond),
+            "refresh_token" to refresh,
+            "scope" to RUNS_READ,
+        )
     }
+
+    private class RefreshReplay(val response: Map<String, Any>, val expiresAt: Instant)
 
     private companion object {
         const val CODE_SECONDS = 60L
-        const val ACCESS_SECONDS = 300L
-        const val CONNECTION_SECONDS = 8 * 3600L
+        const val ACCESS_SECONDS = 3600L
+        const val IDLE_SECONDS = 14 * 86_400L
+        const val USE_RECORD_SECONDS = 3600L
+        const val REPLAY_SECONDS = 60L
         const val MAX_ENTRIES = 256
-        const val MAX_ROTATIONS = 128
         const val MAX_CODE_ATTEMPTS = 5
 
         val opaque = Regex("[A-Za-z0-9_-]{43}")

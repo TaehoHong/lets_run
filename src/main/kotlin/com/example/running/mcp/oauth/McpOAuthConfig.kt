@@ -50,8 +50,9 @@ internal class LocalMcpOAuthConfig {
         settings: McpOAuthSettings,
         users: UserRepository,
         terms: UserAgreementService,
+        connections: McpConnectionRepository,
         clocks: ObjectProvider<Clock>,
-    ) = McpOAuthService(mcp, settings, users, terms, clocks.getIfUnique { Clock.systemUTC() })
+    ) = McpOAuthService(mcp, settings, users, terms, connections, clocks.getIfUnique { Clock.systemUTC() })
 }
 
 @ConfigurationProperties("runtaeho.mcp.oauth")

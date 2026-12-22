@@ -35,6 +35,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.security.core.token.Sha512DigestUtils
 import java.net.URI
 import java.net.URLEncoder
@@ -50,6 +51,8 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Base64
 import java.util.Date
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -147,7 +150,7 @@ class McpAuthorizationHttpTest {
             listed.forEach { connection ->
                 assertApprovedSources(connection)
                 assertInstant(connection, "connectedAt", "2026-01-01T00:00:00Z")
-                assertInstant(connection, "expiresAt", "2026-01-01T08:00:00Z")
+                assertInstant(connection, "expiresAt", "2026-01-15T00:00:00Z")
             }
             val otherConnection = json.readTree(get(server, CONNECTIONS, appToken = otherMember).body()).single()
             assertEquals("alpha", otherConnection["clientId"].asText())
@@ -395,10 +398,11 @@ class McpAuthorizationHttpTest {
 
             val tokens = connect(server, "alpha", a)
             val refresh = tokens["refresh_token"].asText()
-            clock.advance(301)
+            clock.advance(3601)
             assertEquals(401, useMcp(server, tokens["access_token"].asText()).statusCode())
             val rotated = json.readTree(refresh(server, "alpha", refresh).body())
             assertEquals(200, useMcp(server, rotated["access_token"].asText()).statusCode())
+            clock.advance(61)
             assertError("invalid_grant", refresh(server, "alpha", refresh))
             assertEquals(401, useMcp(server, rotated["access_token"].asText()).statusCode())
             assertError("invalid_grant", refresh(server, "alpha", rotated["refresh_token"].asText()))
@@ -424,10 +428,87 @@ class McpAuthorizationHttpTest {
         }
     }
 
+    @Test
+    fun `use keeps a connection alive beyond two weeks and two idle weeks end it`() {
+        startOAuthServer().use { server ->
+            val clock = server.getBean(OAuthTestClock::class.java)
+            var tokens = connect(server, "alpha", appToken(server, MEMBER_A))
+            repeat(3) {
+                clock.advance(13 * DAY)
+                tokens = refreshed(server, "alpha", tokens)
+                assertEquals(200, useMcp(server, tokens["access_token"].asText()).statusCode())
+            }
+            val listed = json.readTree(get(server, CONNECTIONS, appToken = appToken(server, MEMBER_A)).body()).single()
+            assertInstant(listed, "connectedAt", "2026-01-01T00:00:00Z")
+            assertInstant(listed, "expiresAt", "2026-02-23T00:00:00Z")
+
+            clock.advance(14 * DAY)
+            assertEquals(401, useMcp(server, tokens["access_token"].asText()).statusCode())
+            assertError("invalid_grant", refresh(server, "alpha", tokens["refresh_token"].asText()))
+            assertTrue(json.readTree(get(server, CONNECTIONS, appToken = appToken(server, MEMBER_A)).body()).isEmpty)
+        }
+    }
+
+    @Test
+    fun `refreshing without calling MCP does not count as use`() {
+        startOAuthServer().use { server ->
+            val clock = server.getBean(OAuthTestClock::class.java)
+            var tokens = connect(server, "alpha", appToken(server, MEMBER_A))
+            clock.advance(14 * DAY - 60)
+            tokens = refreshed(server, "alpha", tokens)
+            assertEquals(60, tokens["expires_in"].asLong())
+            clock.advance(60)
+            assertEquals(401, useMcp(server, tokens["access_token"].asText()).statusCode())
+            assertError("invalid_grant", refresh(server, "alpha", tokens["refresh_token"].asText()))
+        }
+    }
+
+    @Test
+    fun `concurrent and retried refreshes return the same tokens without ending the connection`() {
+        startOAuthServer().use { server ->
+            val clock = server.getBean(OAuthTestClock::class.java)
+            val token = connect(server, "alpha", appToken(server, MEMBER_A))["refresh_token"].asText()
+            val bodies = (1..4).map { CompletableFuture.supplyAsync { refresh(server, "alpha", token) } }
+                .map { it.join() }.onEach { assertEquals(200, it.statusCode(), it.body()) }.map { it.body() }
+            clock.advance(59)
+            val retried = refresh(server, "alpha", token)
+            assertEquals(200, retried.statusCode(), retried.body())
+            assertEquals(1, (bodies + retried.body()).toSet().size)
+            assertEquals(200, useMcp(server, json.readTree(retried.body())["access_token"].asText()).statusCode())
+        }
+    }
+
+    @Test
+    fun `connections survive a server restart`() {
+        val connections = InMemoryMcpConnections()
+        val tokens = startOAuthServer(connections = connections).use { connect(it, "alpha", appToken(it, MEMBER_A)) }
+        startOAuthServer(connections = connections).use { server ->
+            assertEquals(200, useMcp(server, tokens["access_token"].asText()).statusCode())
+            val rotated = refreshed(server, "alpha", tokens)
+            assertEquals(200, useMcp(server, rotated["access_token"].asText()).statusCode())
+        }
+    }
+
+    @Test
+    fun `a connection has no refresh count limit`() {
+        startOAuthServer().use { server ->
+            var tokens = connect(server, "alpha", appToken(server, MEMBER_A))
+            repeat(130) { tokens = refreshed(server, "alpha", tokens) }
+            assertEquals(200, useMcp(server, tokens["access_token"].asText()).statusCode())
+        }
+    }
+
+    private fun refreshed(server: ServletWebServerApplicationContext, client: String, tokens: JsonNode): JsonNode {
+        val response = refresh(server, client, tokens["refresh_token"].asText())
+        assertEquals(200, response.statusCode(), response.body())
+        return json.readTree(response.body())
+    }
+
     private fun startOAuthServer(
         localProfile: Boolean = true,
         oauthEnabled: Boolean = true,
         debugMvc: Boolean = false,
+        connections: McpConnectionRepository = InMemoryMcpConnections(),
     ): ServletWebServerApplicationContext =
         startMcpHttpServer(
             "spring.profiles.active=${if (localProfile) "mcp-local" else "synthetic"}",
@@ -441,6 +522,7 @@ class McpAuthorizationHttpTest {
             "runtaeho.mcp.oauth.clients[beta].redirect-uri=${CALLBACKS.getValue("beta")}",
             "logging.level.org.springframework.web.servlet.mvc.method.annotation=${if (debugMvc) "DEBUG" else "INFO"}",
             sources = arrayOf(OAuthTestBeans::class.java),
+            beans = mapOf("mcpConnections" to connections),
         )
 
     private fun authorize(server: ServletWebServerApplicationContext, client: String) =
@@ -644,6 +726,39 @@ class McpAuthorizationHttpTest {
         }
     }
 
+    /** Mirrors the SQL contract checked by McpConnectionDatabaseTest. */
+    private class InMemoryMcpConnections : McpConnectionRepository(Mockito.mock(NamedParameterJdbcTemplate::class.java)) {
+        private val rows = ConcurrentHashMap<McpConnectionKey, McpConnection>()
+
+        override fun findByAccessToken(hash: String) = rows.values.singleOrNull { it.accessTokenHash == hash }
+        override fun findByRefreshToken(aiService: String, hash: String) = rows.values.singleOrNull {
+            it.key.aiService == aiService && (it.refreshTokenHash == hash || it.previousRefreshTokenHash == hash)
+        }
+        override fun findByUser(userId: Long) = rows.values.filter { it.key.userId == userId }.sortedBy { it.key.aiService }
+        override fun save(connection: McpConnection) {
+            rows[connection.key] = connection
+        }
+        override fun rotate(
+            key: McpConnectionKey, refreshHash: String, newAccessHash: String, accessExpiresAt: Instant,
+            newRefreshHash: String, issuedAt: Instant,
+        ): Boolean {
+            val row = rows[key]?.takeIf { it.refreshTokenHash == refreshHash } ?: return false
+            return rows.replace(key, row, row.copy(
+                accessTokenHash = newAccessHash, accessTokenExpiresAt = accessExpiresAt, refreshTokenHash = newRefreshHash,
+                previousRefreshTokenHash = refreshHash, tokenIssuedAt = issuedAt,
+            ))
+        }
+        override fun recordUse(key: McpConnectionKey, usedAt: Instant) {
+            rows.computeIfPresent(key) { _, row -> row.copy(lastUsedAt = maxOf(row.lastUsedAt, usedAt)) }
+        }
+        override fun delete(key: McpConnectionKey) {
+            rows.remove(key)
+        }
+        override fun deleteUnusedSince(cutoff: Instant) {
+            rows.values.removeIf { it.lastUsedAt <= cutoff }
+        }
+    }
+
     class OAuthTestClock : Clock() {
         @Volatile
         private var current = Instant.parse("2026-01-01T00:00:00Z")
@@ -666,6 +781,7 @@ class McpAuthorizationHttpTest {
         const val APP_SECRET = "synthetic-mcp-test-signing-key"
         const val MEMBER_A = 71L
         const val MEMBER_B = 72L
+        const val DAY = 86_400L
         val CALLBACKS = mapOf(
             "alpha" to "https://chatgpt.com/connector_platform_oauth_redirect",
             "beta" to "https://claude.ai/api/mcp/auth_callback",
