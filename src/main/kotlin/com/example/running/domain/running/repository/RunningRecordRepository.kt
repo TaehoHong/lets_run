@@ -76,7 +76,11 @@ interface QRunningRecordRepository {
         end: OffsetDateTime
     ): Map<Long, Long>
 
+    /** Every run that counts toward the league, for goals and streaks. */
+    fun findAcceptedRuns(userId: Long): List<AcceptedRun>
 }
+
+data class AcceptedRun(val endedAt: OffsetDateTime, val distance: Int)
 
 @Repository
 class QRunningRecordRepositoryImpl(
@@ -242,9 +246,21 @@ class QRunningRecordRepositoryImpl(
             .associate { row -> checkNotNull(row[userId]) to (row[distance] ?: 0L) }
     }
 
+    override fun findAcceptedRuns(userId: Long): List<AcceptedRun> {
+        val endedAt = runningRecord.leagueEndDatetimeOverride
+        val distance = runningRecord.leagueDistanceOverride
+        return queryFactory.select(endedAt, distance)
+            .from(runningRecord)
+            .where(runningRecord.user.id.eq(userId), acceptedForLeague(), endedAt.isNotNull, distance.gt(0))
+            .fetch()
+            .map { row -> AcceptedRun(checkNotNull(row[endedAt]), checkNotNull(row[distance])) }
+    }
+
     private fun includedInLeague(start: OffsetDateTime, end: OffsetDateTime) =
+        acceptedForLeague().and(runningRecord.leagueEndDatetimeOverride.between(start, end))
+
+    private fun acceptedForLeague() =
         runningRecord.acceptanceStatus.eq(RunningAcceptanceStatus.ACCEPTED)
             .and(runningRecord.isEnd.isTrue)
             .and(runningRecord.isStatisticIncluded.isTrue)
-            .and(runningRecord.leagueEndDatetimeOverride.between(start, end))
 }

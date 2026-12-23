@@ -114,6 +114,10 @@ class SecurityConfig(
                 authorizeHttpRequests.requestMatchers("/api/v1/notifications", "/api/v1/notifications/**").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/admin/notices", "/api/v1/admin/notices/*/publish").hasRole("ADMIN")
 
+                // Weekly goal
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/weekly-goal").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.PUT, "/api/v1/weekly-goal").authenticated()
+
                 // League
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/league/current").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/league/profile").authenticated()

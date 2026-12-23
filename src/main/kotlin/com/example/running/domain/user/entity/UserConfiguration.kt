@@ -1,7 +1,10 @@
 package com.example.running.domain.user.entity
 
+import com.example.running.domain.goal.enums.WeeklyGoalType
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
 import jakarta.persistence.Id
 import jakarta.persistence.Table
 import java.time.OffsetDateTime
@@ -32,6 +35,13 @@ class UserConfiguration(
 
     @Column(name = "health_import_reward_cutoff_at", columnDefinition = "DATETIME(3)")
     var healthImportRewardCutoffAt: OffsetDateTime? = null,
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "weekly_goal_type", length = 16, columnDefinition = "VARCHAR(16)")
+    var weeklyGoalType: WeeklyGoalType? = null,
+
+    @Column(name = "weekly_goal_value", columnDefinition = "INT UNSIGNED")
+    var weeklyGoalValue: Int? = null,
 ) {
     fun update(healthImportEnabled: Boolean?, language: String? = null,
                updatedAt: OffsetDateTime = OffsetDateTime.now(ZoneOffset.UTC)) {
