@@ -38,11 +38,20 @@ esac
 EOF
 chmod +x "$root/bin/tool"
 for tool in flock docker curl nginx systemctl sleep; do ln -s tool "$root/bin/$tool"; done
+if ! command -v shasum >/dev/null; then
+    printf '%s\n' '#!/bin/sh' 'exec sha256sum "$3"' > "$root/bin/shasum"
+    chmod +x "$root/bin/shasum"
+fi
 sha=1111111111111111111111111111111111111111
-digest=$(printf example | shasum -a 256 | cut -d' ' -f1)
+digest=50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c
 deploy() { printf example | bash "$root/switch" "$sha" "$digest"; }
 reject() { if "$@"; then echo "unexpected success" >&2; exit 1; fi; }
-sed 's|/usr/bin/sudo|echo|' develop-ssh-command.sh > "$root/forced"
+cat > "$root/bin/mock-sudo" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*"
+EOF
+chmod +x "$root/bin/mock-sudo"
+sed 's|/usr/bin/sudo|mock-sudo|' develop-ssh-command.sh > "$root/forced"
 [[ $(SSH_ORIGINAL_COMMAND="deploy $sha $digest" bash "$root/forced") == "-n -- /home/taeho/app-dev/blue-green-deploy.sh $sha $digest" ]]
 SSH_ORIGINAL_COMMAND="deploy $sha $digest extra" reject bash "$root/forced"
 SSH_ORIGINAL_COMMAND="id" reject bash "$root/forced"
