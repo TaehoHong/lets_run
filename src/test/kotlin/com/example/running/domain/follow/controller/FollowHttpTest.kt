@@ -68,7 +68,7 @@ class FollowHttpTest {
             )
             register(Config::class.java, SecurityConfig::class.java, AuthenticationFilter::class.java,
                 JwtAuthenticationEntryPoint::class.java, CustomAccessDeniedHandler::class.java,
-                FollowController::class.java, ControllerAdvice::class.java)
+                FollowController::class.java, InvitePageController::class.java, ControllerAdvice::class.java)
             refresh()
         }
         friends = context.getBean(FollowService::class.java)
@@ -136,6 +136,59 @@ class FollowHttpTest {
         mvc.perform(put("/api/v1/friends/sharing").header("Authorization", "Bearer runner")
             .contentType(MediaType.APPLICATION_JSON).content("""{"sharing":true,"userId":99}""")).andExpect(status().isOk)
         verify(friends).setSharing(7, true)
+    }
+
+    @Test
+    fun `accepting an invitation needs a login and uses only the JWT owner`() {
+        val body = """{"code":"abcde12345","userId":99}"""
+        mvc.perform(post("/api/v1/friends/invitations/accept").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isUnauthorized)
+        verifyNoInteractions(friends)
+        mvc.perform(post("/api/v1/friends/invitations/accept").header("Authorization", "Bearer runner")
+            .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk)
+        verify(friends).acceptInvitation(7, "abcde12345")
+    }
+
+    private fun page(path: String, userAgent: String, language: String = "ko-KR"): String =
+        mvc.perform(get(path).header("User-Agent", userAgent).header("Accept-Language", language))
+            .andExpect(status().isOk).andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+            .andReturn().response.contentAsString
+
+    @Test
+    fun `an anonymous visitor sees the escaped inviter and the way into the app for their phone`() {
+        `when`(friends.inviter("ABCDE12345")).thenReturn("<b>\"달리미")
+
+        val iphone = page("/i/ABCDE12345", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)")
+        assertTrue(iphone.contains("<h1>&lt;b&gt;&quot;달리미님이 함께 달리재요</h1>"), iphone)
+        assertTrue(iphone.contains("""property="og:title" content="&lt;b&gt;&quot;달리미님이 함께 달리재요""""))
+        assertTrue(iphone.contains("""property="og:image" content="https://dev-api-run-taeho.com/i/preview.png""""))
+        assertTrue(iphone.contains("""href="app://user/friends?invite=abcde12345""""))
+        assertTrue(iphone.contains("apps.apple.com") && !iphone.contains("play.google.com"))
+        assertFalse(iphone.contains("<b>"))
+
+        val android = page("/i/ABCDE12345", "Mozilla/5.0 (Linux; Android 16)", "ja-JP")
+        assertTrue(android.contains("intent://user/friends?invite=abcde12345#Intent;scheme=app;package=com.runtaeho.runtaeho;"), android)
+        assertTrue(android.contains("&amp;referrer=friend_invite%3Dabcde12345"))
+        assertTrue(android.contains("%26referrer%3Dfriend_invite%253Dabcde12345;end"))
+        assertTrue(android.contains("""<html lang="ja">""") && !android.contains("apps.apple.com"))
+
+        val desktop = page("/i/ABCDE12345", "kakaotalk-scrap/1.0")
+        assertTrue(desktop.contains("휴대폰에서 이 링크를 열어 주세요.") && !desktop.contains("app://"))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["/i", "/i/abcde12345", "/i/unknown"])
+    fun `links without a usable code all open the same install page`(path: String) {
+        val html = page(path, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)")
+        assertTrue(html.contains("<h1>달려라 태호군</h1>") && html.contains(">앱 설치하기</a>"), html)
+        assertFalse(html.contains("app://") || html.contains("abcde12345") || html.contains("unknown"))
+    }
+
+    @Test
+    fun `the preview picture is public and cacheable`() {
+        mvc.perform(get("/i/preview.png")).andExpect(status().isOk)
+            .andExpect(content().contentType(MediaType.IMAGE_PNG))
+            .andExpect(header().string("Cache-Control", "max-age=604800, public"))
     }
 
     @Test

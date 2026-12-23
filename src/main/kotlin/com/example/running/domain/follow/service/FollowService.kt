@@ -64,13 +64,20 @@ class FollowService(
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     fun follow(userId: Long, code: String) {
-        requireActive(userId)
-        val targetId = lookupOther(userId, code).member.id
-        listOf(userId, targetId).sorted().forEach { id ->
-            requireActiveForUpdate(id, if (id == userId) ApiError.NOT_FOUND_USER else ApiError.FRIEND_CODE_NOT_FOUND)
-        }
-        follow.follow(userId, targetId)
+        follow.follow(userId, lockWithOther(userId, code))
     }
+
+    /** 초대한 사람은 링크를 보내면서 동의했으므로 양쪽을 함께 등록한다. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    fun acceptInvitation(userId: Long, code: String) {
+        val inviterId = lockWithOther(userId, code)
+        follow.follow(userId, inviterId)
+        follow.follow(inviterId, userId)
+    }
+
+    /** 링크를 받은 사람은 로그인 전에도 초대한 사람의 닉네임을 볼 수 있다. */
+    fun inviter(code: String): String? =
+        code.takeIf(CODE_FORMAT::matches)?.let { follow.nickname(it.lowercase(Locale.ROOT)) }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     fun unfollow(userId: Long, targetId: Long) {
@@ -111,6 +118,15 @@ class FollowService(
             follow.counts(userId).following,
             entries
         )
+    }
+
+    private fun lockWithOther(userId: Long, code: String): Long {
+        requireActive(userId)
+        val targetId = lookupOther(userId, code).member.id
+        listOf(userId, targetId).sorted().forEach { id ->
+            requireActiveForUpdate(id, if (id == userId) ApiError.NOT_FOUND_USER else ApiError.FRIEND_CODE_NOT_FOUND)
+        }
+        return targetId
     }
 
     private fun lookupOther(userId: Long, code: String): FriendLookup {

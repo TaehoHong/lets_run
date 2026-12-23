@@ -37,6 +37,11 @@ class FollowRepository(private val jdbc: NamedParameterJdbcTemplate) {
     ) { rs, _ -> FriendLookup(FriendMember(rs.getLong("id"), rs.getString("nickname")), rs.getBoolean("following")) }
         .singleOrNull()
 
+    fun nickname(code: String): String? = jdbc.queryForList(
+        "SELECT u.nickname FROM user u WHERE u.friend_code = :code AND $ACTIVE_USER",
+        mapOf("code" to code), String::class.java
+    ).singleOrNull()
+
     fun counts(userId: Long): FollowCounts = jdbc.query(
         """
         SELECT (

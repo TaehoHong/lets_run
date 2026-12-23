@@ -141,6 +141,30 @@ class FollowDatabaseTest @Autowired constructor(
     }
 
     @Test
+    fun `accepting an invitation completes both directions once however it is retried`() {
+        val inviter = runner("Inviter")
+        val guest = runner("Guest")
+        val other = runner("Other")
+        val code = follow.getMe(inviter).code
+        follow.follow(inviter, follow.getMe(guest).code)
+
+        race({ follow.acceptInvitation(guest, code.uppercase(Locale.ROOT)) }, { follow.acceptInvitation(guest, code) })
+        race({ follow.acceptInvitation(other, code) }, { follow.acceptInvitation(inviter, follow.getMe(other).code) })
+        assertEquals(setOf(guest, other), follow.following(inviter).map { it.id }.toSet())
+        assertEquals(setOf(guest, other), follow.followers(inviter).map { it.id }.toSet())
+        assertEquals(listOf(inviter), follow.following(guest).map { it.id })
+        assertEquals(listOf(inviter), follow.followers(guest).map { it.id })
+
+        assertEquals("CANNOT_FOLLOW_SELF", assertFailsWith<ApiException> { follow.acceptInvitation(inviter, code) }.code)
+        assertEquals("Inviter", follow.inviter(code.uppercase(Locale.ROOT)))
+        assertNull(follow.inviter(code.dropLast(1)))
+        users.withdraw(inviter)
+        assertNull(follow.inviter(code))
+        assertEquals("FRIEND_CODE_NOT_FOUND", assertFailsWith<ApiException> { follow.acceptInvitation(guest, code) }.code)
+        assertTrue(follow.following(guest).isEmpty())
+    }
+
+    @Test
     fun `followers can compare the whole KST week only while each followed runner opts in`() {
         val viewer = runner("Viewer")
         val leader = runner("Leader")
