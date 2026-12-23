@@ -118,6 +118,11 @@ class SecurityConfig(
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/weekly-goal").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.PUT, "/api/v1/weekly-goal").authenticated()
 
+                // Achievement
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/achievements/me", "/api/v1/titles/me").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/achievements/check").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.PUT, "/api/v1/titles/main").authenticated()
+
                 // League
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/league/current").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/league/profile").authenticated()

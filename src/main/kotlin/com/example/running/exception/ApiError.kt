@@ -29,6 +29,9 @@ enum class ApiError(val status: HttpStatus, val message: String, val code: Strin
     FRIEND_CODE_NOT_FOUND(HttpStatus.NOT_FOUND, "Friend code not found", "FRIEND_CODE_NOT_FOUND"),
     CANNOT_FOLLOW_SELF(HttpStatus.BAD_REQUEST, "Cannot follow yourself", "CANNOT_FOLLOW_SELF"),
 
+    // Achievement
+    TITLE_NOT_OWNED(HttpStatus.BAD_REQUEST, "Title not owned", "TITLE_NOT_OWNED"),
+
     // Shoe
     NOT_FOUND_SHOE(HttpStatus.NOT_FOUND, "Not Found Shoe"),
 

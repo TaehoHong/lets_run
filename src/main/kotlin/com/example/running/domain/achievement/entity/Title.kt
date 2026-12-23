@@ -8,6 +8,8 @@ import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.JoinColumn
+import jakarta.persistence.JoinTable
+import jakarta.persistence.ManyToMany
 import jakarta.persistence.ManyToOne
 import jakarta.persistence.Table
 
@@ -34,7 +36,16 @@ class Title(
     val isEnabled: Boolean = true,
 
     @Column(name = "display_order", nullable = false)
-    val displayOrder: Int
+    val displayOrder: Int,
+
+    /** Every one of these must be achieved. */
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(
+        name = "title_requirement",
+        joinColumns = [JoinColumn(name = "title_id")],
+        inverseJoinColumns = [JoinColumn(name = "achievement_id")],
+    )
+    val requirements: Set<Achievement> = emptySet()
 
 ) : CreatedDatetime() {
 

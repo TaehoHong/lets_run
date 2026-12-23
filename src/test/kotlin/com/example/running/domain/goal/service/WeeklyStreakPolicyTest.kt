@@ -14,7 +14,8 @@ class WeeklyStreakPolicyTest {
         firstWeek.plusWeeks(weeks.length - 1L),
     )
 
-    private fun expect(weeks: Int, pass: Boolean = false, rested: Boolean = false) = WeeklyStreak(weeks, pass, rested)
+    private fun expect(weeks: Int, pass: Boolean = false, rested: Boolean = false, longest: Int = weeks) =
+        WeeklyStreak(weeks, pass, rested, longest)
 
     @Test
     fun `runs count one week each and the current week stays open`() {
@@ -26,8 +27,8 @@ class WeeklyStreakPolicyTest {
 
     @Test
     fun `a missed week without a pass restarts the streak`() {
-        assertEquals(expect(0), streak("ooo--"))
-        assertEquals(expect(1), streak("ooo-o"))
+        assertEquals(expect(0, longest = 3), streak("ooo--"))
+        assertEquals(expect(1, longest = 3), streak("ooo-o"))
     }
 
     @Test
@@ -36,15 +37,15 @@ class WeeklyStreakPolicyTest {
         assertEquals(expect(4, rested = true), streak("oooo--"))
         assertEquals(expect(5, rested = true), streak("oooo-o"))
         assertEquals(expect(6), streak("oooo-oo"))
-        assertEquals(expect(0), streak("oooo---"))
+        assertEquals(expect(0, longest = 4), streak("oooo---"))
     }
 
     @Test
     fun `passes do not stack and need four more running weeks after use`() {
         assertEquals(expect(9, pass = true), streak("ooooooooo"))
-        assertEquals(expect(0), streak("ooooooooo---"))
+        assertEquals(expect(0, longest = 9), streak("ooooooooo---"))
         assertEquals(expect(7), streak("oooo-ooo"))
         assertEquals(expect(8, pass = true), streak("oooo-oooo"))
-        assertEquals(expect(1), streak("oooo-ooo-o"))
+        assertEquals(expect(1, longest = 7), streak("oooo-ooo-o"))
     }
 }

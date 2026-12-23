@@ -11,10 +11,8 @@ import com.example.running.exception.ApiError
 import com.example.running.exception.ApiException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.OffsetDateTime
-import java.time.temporal.TemporalAdjusters
 
 @Service
 class WeeklyGoalService(
@@ -45,7 +43,7 @@ class WeeklyGoalService(
         val runs = records.findAcceptedRuns(userId).map { it.endedAt.toSeoulDate() to it.distance }
         val thisWeek = runs.filter { (date) -> date in weekStart..weekEnd }
         val streak = WeeklyStreakPolicy.calculate(
-            runs.mapTo(mutableSetOf()) { (date) -> date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) },
+            runs.mapTo(mutableSetOf()) { (date) -> WeeklyStreakPolicy.weekOf(date) },
             weekStart,
         )
         return WeeklyGoalResponse(
