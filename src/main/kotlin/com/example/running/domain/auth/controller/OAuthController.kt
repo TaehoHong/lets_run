@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.Operation
 import org.springframework.web.bind.annotation.*
 
 @RequestMapping("/api/v1/oauth/{provider}")
+@org.springframework.context.annotation.Profile("production")
 @RestController
 class OAuthController(
     private val oauthService: OAuthService,

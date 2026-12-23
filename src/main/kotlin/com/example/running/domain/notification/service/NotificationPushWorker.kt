@@ -10,6 +10,7 @@ class NotificationPushWorker(
     private val queue: NotificationPushRepository,
     private val repository: NotificationRepository,
     private val provider: ExpoPushClient,
+    private val develop: DevelopPushTargets? = null,
 ) {
     // No @Transactional: claim and final eligibility gate commit before the external requests.
     fun process(candidates: List<PushCandidate>, now: Instant = Instant.now()) {
@@ -29,6 +30,7 @@ class NotificationPushWorker(
                     false
                 }
                 !job.validBinding || job.token == null || !job.configuration.allows(job.type) ||
+                    develop?.allows(job.userId, job.installationId, job.token) == false ||
                     (job.type == NotificationType.RUNNING_REMINDER && (job.anchor == null ||
                         !NotificationPolicy.isCurrentReminder(job.sourceKey, job.anchor))) || content[job.id] == null -> {
                     outcomes += PushOutcome(job.id, lease, "CANCELLED", now)
@@ -48,7 +50,7 @@ class NotificationPushWorker(
         if (sending.isNotEmpty()) {
             val results = provider.send(sending.map { job ->
                 val text = content.getValue(job.id)
-                PushMessage(job.token!!, text.title, text.body, job.notificationId, job.userId)
+                PushMessage(job.token!!, text.title, text.body, job.notificationId, job.userId, develop != null)
             })
             val completed = Instant.now()
             sending.zip(results).forEach { (job, result) ->

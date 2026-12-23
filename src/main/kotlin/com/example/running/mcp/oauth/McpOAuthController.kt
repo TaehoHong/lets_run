@@ -35,7 +35,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.util.Collections
 
 @RestController
-@Profile("mcp-local")
+@Profile("production")
 @ConditionalOnProperty(name = ["runtaeho.mcp.enabled", "runtaeho.mcp.oauth.enabled"], havingValue = "true")
 internal class McpOAuthController(private val oauth: McpOAuthService, private val mapper: ObjectMapper) {
     private val browserOrigin = URI.create(oauth.issuer).let { issuer ->
@@ -187,7 +187,7 @@ internal class McpOAuthController(private val oauth: McpOAuthService, private va
 }
 
 @RestController
-@Profile("mcp-local")
+@Profile("production")
 @ConditionalOnProperty(name = ["runtaeho.mcp.enabled", "runtaeho.mcp.oauth.enabled"], havingValue = "true")
 internal class McpConsentController(
     private val oauth: McpOAuthService,

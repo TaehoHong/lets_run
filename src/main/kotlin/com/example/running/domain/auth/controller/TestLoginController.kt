@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RestController
 import java.util.Locale
 
 @RestController
-@Profile("test-login & (local | dev | staging) & !prod & !production")
+@Profile("develop & !production")
 @ConditionalOnProperty(name = ["RUNTAEHO_TEST_LOGIN_ACCOUNTS"])
 class TestLoginController(
     @Value("\${RUNTAEHO_TEST_LOGIN_ACCOUNTS}") accountsJson: String,

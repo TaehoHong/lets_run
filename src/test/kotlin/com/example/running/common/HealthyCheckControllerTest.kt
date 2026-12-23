@@ -48,6 +48,42 @@ class HealthyCheckControllerTest {
     }
 
     @Test
+    fun `develop cannot become ready on a valid production connection`() {
+        val dataSource = mock(DataSource::class.java)
+        val connection = mock(Connection::class.java)
+        `when`(dataSource.connection).thenReturn(connection)
+        `when`(connection.isValid(2)).thenReturn(true)
+        `when`(connection.catalog).thenReturn("running")
+        val controller = HealthyCheckController("running-backend-develop", "blue", dataSource)
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, controller.healthyCheck().statusCode)
+        verify(connection).close()
+    }
+
+    @Test
+    fun `develop requires its account and reviewed Flyway version`() {
+        val dataSource = mock(DataSource::class.java)
+        val connection = mock(Connection::class.java)
+        val statement = mock(java.sql.Statement::class.java)
+        val rows = mock(java.sql.ResultSet::class.java)
+        `when`(dataSource.connection).thenReturn(connection)
+        `when`(connection.isValid(2)).thenReturn(true)
+        `when`(connection.catalog).thenReturn("running_dev")
+        `when`(connection.createStatement()).thenReturn(statement)
+        `when`(statement.executeQuery(org.mockito.ArgumentMatchers.contains("flyway_schema_history"))).thenReturn(rows)
+        `when`(rows.next()).thenReturn(true)
+        `when`(rows.getBoolean("success")).thenReturn(true)
+        `when`(rows.getString("version")).thenReturn("1.17.0")
+        `when`(rows.getString("db_user")).thenReturn("running_develop")
+        val controller = HealthyCheckController("running-backend-develop", "blue", dataSource)
+        assertEquals(HttpStatus.OK, controller.healthyCheck().statusCode)
+        `when`(rows.getString("version")).thenReturn("1.18.0")
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, controller.healthyCheck().statusCode)
+        `when`(rows.getString("version")).thenReturn("1.17.0")
+        `when`(rows.getString("db_user")).thenReturn("other")
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, controller.healthyCheck().statusCode)
+    }
+
+    @Test
     fun `activeType returns configured server type`() {
         val controller = HealthyCheckController(
             serverName = "running-backend",

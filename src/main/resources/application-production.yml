@@ -1,0 +1,5 @@
+spring:
+  datasource:
+    url: jdbc:mariadb://${DB_HOST}:3306/running
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}

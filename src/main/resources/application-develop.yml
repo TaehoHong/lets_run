@@ -1,0 +1,28 @@
+spring:
+  datasource:
+    url: jdbc:mariadb://${DB_HOST}:3306/running_dev
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+
+server:
+  name: running-backend-develop
+
+runtaeho:
+  mcp:
+    enabled: false
+    oauth:
+      enabled: false
+
+cloud:
+  aws:
+    credentials:
+      access-key: ""
+      secret-key: ""
+    s3:
+      bucket: ""
+
+credentials:
+  file-path:
+    apple: ""

@@ -18,6 +18,8 @@ class NotificationSchedulingConfiguration {
     @Bean
     fun notificationTaskScheduler() = ThreadPoolTaskScheduler().apply {
         poolSize = 2
+        setWaitForTasksToCompleteOnShutdown(true)
+        setAwaitTerminationSeconds(30)
         setThreadNamePrefix("notification-")
     }
 }

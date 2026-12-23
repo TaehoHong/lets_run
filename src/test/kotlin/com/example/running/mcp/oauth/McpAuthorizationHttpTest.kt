@@ -62,8 +62,8 @@ import kotlin.test.assertTrue
 
 class McpAuthorizationHttpTest {
     @Test
-    fun `metadata remains closed outside the explicit local profile`() {
-        startOAuthServer(localProfile = false).use { server ->
+    fun `metadata remains closed outside the production profile`() {
+        startOAuthServer(productionProfile = false).use { server ->
             assertEquals(404, get(server, "/.well-known/oauth-authorization-server").statusCode())
             assertEquals(401, useMcp(server, appToken(server, MEMBER_A)).statusCode())
         }
@@ -506,13 +506,13 @@ class McpAuthorizationHttpTest {
     }
 
     private fun startOAuthServer(
-        localProfile: Boolean = true,
+        productionProfile: Boolean = true,
         oauthEnabled: Boolean = true,
         debugMvc: Boolean = false,
         connections: McpConnectionRepository = InMemoryMcpConnections(),
     ): ServletWebServerApplicationContext =
         startMcpHttpServer(
-            "spring.profiles.active=${if (localProfile) "mcp-local" else "synthetic"}",
+            "spring.profiles.active=${if (productionProfile) "production" else "develop"}",
             "runtaeho.mcp.enabled=true",
             "runtaeho.mcp.resource=$RESOURCE",
             "runtaeho.mcp.authorization-server=$ISSUER",

@@ -99,3 +99,8 @@ idea {
         generatedSourceDirs.add(kaptMain)
     }
 }
+
+// The developer workstation can contain the production signing resources.
+if (providers.gradleProperty("developJar").isPresent) {
+    tasks.processResources { exclude("credentials/**", "**/*.p8", "**/.env*") }
+}

@@ -8,6 +8,7 @@ import com.example.running.helper.authenticateWithUser
 import org.springframework.web.bind.annotation.*
 
 @RequestMapping("/api/v1/users/accounts")
+@org.springframework.context.annotation.Profile("production")
 @RestController
 class UserAccountController(
     private val userAccountService: UserAccountService,

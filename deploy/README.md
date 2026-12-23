@@ -1,20 +1,36 @@
 # 백엔드 수동 배포
 
-## 로컬에서 개발 서버에 배포
+## develop 전용 배포
 
-백엔드 저장소에서 `./deploy/deploy-dev.sh`를 실행한다. JDK 17로 Gradle 테스트를 통과한 뒤 JAR를 빌드하고 개발 서버에 SCP로 전송한다. 서버에서 체크섬을 확인하고 이전 JAR를 백업한 뒤 설치된 `blue-green-deploy.sh`로 전환한다. 로그인 리소스는 기존 로컬 `src/main/resources/credentials/`와 서버 환경을 사용한다.
+운영은 기존 `main`에서만 수동 배포한다. 개발은 [backend-develop.yml](../.github/workflows/backend-develop.yml)을 기본 브랜치와 `develop`에 등록한 다음 **Run workflow → develop**을 사용한다. `./deploy/deploy-dev.sh`도 동일한 워크플로를 호출한다. 이 스크립트가 로컬 파일을 전송하지 않는다.
 
-기본 SSH 대상은 `taeho@192.168.0.139`, 포트는 `300`이다. 등록된 SSH 호스트 키와 배포 계정의 sudo 권한을 사용한다. 다른 개발 주소가 필요하면 `RUNTAEHO_DEV_SSH_TARGET`, `RUNTAEHO_DEV_SSH_PORT`를 지정한다. 기존 SSH 연결을 재사용할 때는 `RUNTAEHO_DEV_SSH_SOCKET`을 지정한다.
+1. GitHub Environment `develop`은 `develop` 브랜치만 허용한다. `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER`, `DEPLOY_KNOWN_HOSTS`와 `DEVELOP_DEPLOY_KEY`를 환경 시크릿에 등록한다. 호스트 키는 `runtaeho-develop` 별칭으로 고정한다. 전용 계정의 공개 키는 `restrict,command="/usr/local/sbin/runtaeho-develop-ssh"`로 [허용 명령](develop-ssh-command.sh)을 강제한다.
+2. 호스트 관리자가 `/home/taeho/app-dev`에 Dockerfile, [개발 전환 스크립트](blue-green-deploy-develop.sh)를 `blue-green-deploy.sh`라는 이름으로 설치한다. `network` 파일에는 Docker 네트워크 이름 한 줄을 둔다. `worker/`는 컨테이너가 읽을 수 있어야 한다. 스크립트와 모든 상위 경로는 업로드 계정이 교체할 수 없게 보호한다. 해당 사용자는 고정된 스크립트의 실행 권한만 가지고 Docker 소켓, 운영 파일, 임의 관리자 명령 권한을 갖지 않는다.
+3. [환경 변수 예시](../.env.develop.example)로 전용 `.env.develop`을 만들고 권한을 0600으로 제한한다. 개발 DB 사용자 `running_develop`은 `running_dev`에서만 일반 데이터 접근을 허용한다. 승인된 이행을 먼저 완료한다. 일반 기동에서는 Flyway와 Hibernate 자동 변경을 끈다. 운영 JWT 및 Garmin 키를 복제하지 않는다.
+4. [개발 사이트](nginx/runtaeho-develop.conf.example)를 `/etc/nginx/sites-available/runtaeho-develop`에 보호한다. [접근 목록](nginx/runtaeho-develop-access.conf.example)은 `/etc/nginx/snippets/runtaeho-develop-access.conf`로 설치하고 승인된 테스트 주소만 추가한다. 기본은 localhost 전용이다. 외부는 12653 HTTPS, 내부는 12652·12654다. 개발 Garmin은 비활성화한다. 인증된 연결 상태 조회를 제외한 Garmin 경로는 프록시에서 차단한다.
+5. `./gradlew clean build -PdevelopJar` 후 `python3 deploy/check-develop-jar.py build/libs/running-1.0.0.jar`로 운영 인증 자료 제외와 [V1.17 원본 목록](develop-migrations.sha256)을 검사한다. 새 이력은 적용 대상과 승인 범위를 대조한 뒤에만 목록을 변경한다. Actions가 JAR를 SSH 표준 입력으로 전달한다. 스크립트는 해시 검증 후 전용 이미지로 빌드한다.
+6. 최초 Blue 검증 뒤에만 `sites-enabled/default` 링크를 연결한다. 현재 운영 `dev-runtaeho` 링크를 유지한다. 같은 Nginx의 운영 설정 변경·인증서 갱신과 설정 전환 구간이 겹치지 않게 한다. 전환 중 작업자를 일시정지하고 기존 컨테이너 종료 후 새 색상만 활성화한다. reload 결과가 불명확하거나 이전 작업자가 강제 종료되면 두 경로와 큐 상태를 확인하기 전까지 재개하지 않는다.
 
-## 로컬·개발 테스트 계정 로그인
+`DEVELOP_PUSH_TARGETS`에는 별도로 확인한 개발 계정·설치·Expo 토큰 조합만 등록한다. 등록 또는 토큰 교체 뒤 해당 목록을 다시 적용해야 실발송된다. 운영 기기의 등록을 개발로 복제하지 않는다. 개발 파일에는 `GARMIN_ENABLED=false`만 설정하고 Garmin 자격증명과 웹훅 설정은 넣지 않는다. 운영 Garmin은 기존 주소와 키를 유지한다.
 
-테스트 서버에서 `SPRING_PROFILES_ACTIVE=dev,test-login`을 설정한다. 로컬에서 기본 설정을 사용하면 `local,test-login`을 지정한다. `prod` 또는 `production`이 활성화된 서버에서는 경로를 등록하지 않는다.
+`bash deploy/test-develop.sh`는 임시 파일과 명령 대역을 쓴다. 다음 프록시 검증은 인터넷과 운영 서버에 접속하지 않는다.
+
+```sh
+docker run --rm --network none --mount "type=bind,src=$PWD/deploy/nginx,dst=/fixtures,readonly" --entrypoint sh nginx:alpine /fixtures/test-develop.sh
+```
+
+## 개발 테스트 계정 로그인
+
+`SPRING_PROFILES_ACTIVE=develop`과 등록된 계정이 모두 필요하다. 운영은 `production` 하나만 설정하고 테스터 계정 목록을 전달하지 않는다.
 
 `htpasswd -nB -C 11 runner-a@example.test`를 실행해 프롬프트에 테스트 비밀번호를 입력한다. 출력의 콜론 뒤 BCrypt 해시를 개발 서버 전용 `RUNTAEHO_TEST_LOGIN_ACCOUNTS` 환경 변수에 JSON으로 등록한다. 이메일은 소문자로 입력한다. 여러 계정의 예시 형식은 `{"runner-a@example.test":"<BCrypt 해시 A>","runner-b@example.test":"<BCrypt 해시 B>"}`다. 셸에서 설정할 때는 JSON 전체를 작은따옴표로 감싸 해시의 `$`를 보존한다. 로컬·개발 앱의 `이메일로 로그인`에서 등록한 이메일과 비밀번호를 입력하면 된다.
 
 첫 로그인은 기존 `SELF` 계정 타입으로 회원을 생성하고 기본 아바타·포인트·약관을 초기화한다. 같은 이메일로 다시 로그인하면 같은 회원으로 연결되며 같은 이메일의 OAuth 계정은 별도 회원이다. 등록을 제거한 이메일은 서버 재시작 이후 새 이메일 로그인에서 거절된다.
 
 ## GitHub에서 운영 배포
+
+현재 서비스의 프로파일 전환은 별도 작업이다. 이 버전의 JAR를 운영에 적용하기 전에 기존 서버 전환 스크립트와 환경 파일이 `production` 하나만 주입하는지 확인한다. 기존 `dev,mcp-local`과 새 JAR를 조합하면 기동이 차단된다. 기존 MCP 활성화 속성과 운영 인증 파일을 유지한다.
+
 
 [Actions](https://github.com/TaehoHong/lets_run/actions/workflows/backend.yml)에서 **Run workflow → main**을 선택한다. **Run workflow를 누르면 운영 배포가 시작된다.** Gradle 빌드와 테스트가 성공하면 JAR을 전송한다. push만으로는 실행되지 않는다.
 

@@ -45,6 +45,16 @@ class GarminConnectionServiceTest {
     private val hash = GarminPkce.stateHash(state)
     private val claimed = GarminOAuthState(hash, 7, cipher.encrypt("verifier", "state:$hash"), Instant.now().plusSeconds(600))
 
+    @Test
+    fun `disabled integration reports unavailable and cannot start or change a connection`() {
+        val connection = GarminConnectionService(GarminProperties(), repository, users, configurations, cipher, api, TransactionTemplate(manager))
+        assertFalse(connection.connection(7).available)
+        assertEquals(503, assertFailsWith<GarminRequestException> { connection.authorize(7, "runtaeho-dev") }.status)
+        assertEquals(503, assertFailsWith<GarminRequestException> { connection.callback(state, "code", null) }.status)
+        assertEquals(503, assertFailsWith<GarminRequestException> { connection.disconnect(7) }.status)
+        verifyNoInteractions(api)
+    }
+
     @BeforeEach
     fun setup() {
         `when`(manager.getTransaction(any(TransactionDefinition::class.java))).thenReturn(mock(TransactionStatus::class.java))

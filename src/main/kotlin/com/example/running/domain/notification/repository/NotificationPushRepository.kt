@@ -11,7 +11,7 @@ data class PushJob(
     val id: Long, val notificationId: Long, val userId: Long, val deviceId: Long, val version: Long,
     val sourceKey: String, val type: NotificationType, val token: String?, val language: String,
     val ticketId: String?, val attemptCount: Int, val created: Instant, val validBinding: Boolean,
-    val configuration: NotificationConfiguration, val anchor: Instant?, val ticketCreated: Instant? = null,
+    val configuration: NotificationConfiguration, val anchor: Instant?, val ticketCreated: Instant? = null, val installationId: String = "",
 )
 data class PushOutcome(
     val id: Long, val lease: String, val status: String, val next: Instant,
@@ -76,7 +76,7 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
         if (ids.isEmpty()) return emptyList()
         require(ids.size <= 100)
         return jdbc.query("""
-            SELECT p.*, n.user_id, n.type, n.source_key, d.push_token,
+            SELECT p.*, n.user_id, n.type, n.source_key, d.push_token, d.installation_id,
                 COALESCE(ul.code, dl.code) AS language, r.anchor_datetime,
                 c.push_enabled, c.league_push_enabled, c.reminder_push_enabled, c.notice_push_enabled,
                 (d.user_id = n.user_id AND d.binding_version = p.binding_version AND d.is_enabled = 1
@@ -97,7 +97,8 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
             rs.getString("provider_ticket_id"), rs.getInt("attempt_count"), instant(rs, "created_datetime")!!,
             rs.getBoolean("valid_binding"), NotificationConfiguration(rs.getBoolean("push_enabled"),
                 rs.getBoolean("league_push_enabled"), rs.getBoolean("reminder_push_enabled"),
-                rs.getBoolean("notice_push_enabled")), instant(rs, "anchor_datetime"), instant(rs, "ticket_created_datetime")) },
+                rs.getBoolean("notice_push_enabled")), instant(rs, "anchor_datetime"), instant(rs, "ticket_created_datetime"),
+            rs.getString("installation_id")) },
             *(listOf(utc(now)) + ids + listOf(lease, utc(now))).toTypedArray<Any?>())
     }
 

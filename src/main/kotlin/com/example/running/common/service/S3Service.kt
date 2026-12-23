@@ -26,6 +26,7 @@ class S3Service(
      * @return 업로드된 이미지의 S3 URL
      */
     fun uploadProfileImage(userId: Long, file: MultipartFile): String {
+        check(s3Properties.bucket.isNotBlank()) { "Profile uploads are disabled" }
         val extension = file.originalFilename?.substringAfterLast('.', "jpg") ?: "jpg"
         val fileName = "${s3Properties.profileImagePath}/$userId/${UUID.randomUUID()}.$extension"
 
@@ -51,6 +52,7 @@ class S3Service(
      * @param imageUrl 삭제할 이미지 URL
      */
     fun deleteProfileImage(imageUrl: String) {
+        if (s3Properties.bucket.isBlank()) return
         try {
             val key = imageUrl.substringAfter("${s3Properties.bucket}.s3.amazonaws.com/").removePrefix("/")
 

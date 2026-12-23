@@ -34,7 +34,19 @@ class HealthyCheckController(
         return try {
             val connection = dataSource.connection
             try {
-                connection.isValid(2)
+                if (!connection.isValid(2)) return false
+                if (serverName != "running-backend-develop") return true
+                if (connection.catalog != "running_dev") return false
+                connection.createStatement().use { statement ->
+                    statement.queryTimeout = 2
+                    statement.executeQuery("""
+                        SELECT version, success, SUBSTRING_INDEX(CURRENT_USER(), '@', 1) AS db_user
+                        FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1
+                    """.trimIndent()).use { rows ->
+                        rows.next() && rows.getBoolean("success") && rows.getString("version") == "1.17.0" &&
+                            rows.getString("db_user") == "running_develop"
+                    }
+                }
             } finally {
                 connection.close()
             }

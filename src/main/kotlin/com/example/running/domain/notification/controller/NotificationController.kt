@@ -6,6 +6,8 @@ import com.example.running.domain.notification.repository.NotificationConfigurat
 import com.example.running.domain.notification.repository.NotificationText
 import com.example.running.domain.notification.repository.NotificationType
 import com.example.running.domain.notification.service.NotificationService
+import com.example.running.domain.notification.service.DevelopPushTargets
+import com.example.running.exception.ApiException
 import com.example.running.helper.authenticateWithUser
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Pattern
@@ -26,6 +28,8 @@ data class DeviceRequest(
     @field:Size(max = 255) @field:Pattern(regexp = "(ExponentPushToken|ExpoPushToken)\\[[A-Za-z0-9_-]+]") val pushToken: String?,
     @field:Pattern(regexp = "IOS|ANDROID") val platform: String,
     @field:Size(min = 2, max = 64) val language: String,
+    val environment: String? = null,
+    val applicationId: String? = null,
 )
 data class DeviceUnbindRequest(val installationId: String, @field:PositiveOrZero val version: Long)
 data class TimezoneRequest(val timezone: String)
@@ -34,7 +38,10 @@ data class InboxPage(val content: List<InboxNotification>, val cursor: Long?, va
 
 @RestController
 @RequestMapping("/api/v1/notifications")
-class NotificationController(private val service: NotificationService) {
+class NotificationController(
+    private val service: NotificationService,
+    private val develop: DevelopPushTargets? = null,
+) {
     @GetMapping
     fun inbox(@RequestParam(defaultValue = "ko") language: String,
               @RequestParam(required = false) cursor: Long?, @RequestParam(defaultValue = "20") size: Int,
@@ -66,6 +73,13 @@ class NotificationController(private val service: NotificationService) {
 
     @PutMapping("/device")
     fun bind(@Valid @RequestBody request: DeviceRequest) = authenticateWithUser {
+        val valid = if (develop != null) {
+            request.environment == "develop" && request.applicationId == "com.runtaeho.runtaeho.dev"
+        } else {
+            (request.environment == null && request.applicationId == null) ||
+                (request.environment == "production" && request.applicationId == "com.runtaeho.runtaeho")
+        }
+        if (!valid) throw ApiException("Invalid push environment", HttpStatus.BAD_REQUEST)
         service.bindDevice(it, request.installationId, request.pushToken, request.platform, request.language)
     }
 

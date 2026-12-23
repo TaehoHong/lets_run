@@ -44,3 +44,5 @@ out/
 src/main/resources/credentials/
 .env
 .serena
+.env.*
+!.env.*.example

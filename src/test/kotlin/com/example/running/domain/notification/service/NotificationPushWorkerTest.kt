@@ -224,6 +224,23 @@ class NotificationPushWorkerTest {
         verify(repository, never()).disableDevice(anyLong(), anyLong())
     }
 
+    @Test
+    fun `develop checks the account installation and current token before sending`() {
+        noticeJob()
+        val targets = DevelopPushTargets("7:device:ExpoPushToken[test]")
+        val dev = NotificationPushWorker(queue, repository, provider, targets)
+        dev.process(candidates)
+        verifyNoInteractions(provider)
+        assertEquals("CANCELLED", finished.single().status)
+        assertTrue(!targets.allows(8, "device", job.token!!))
+        assertTrue(!targets.allows(7, "device", "ExpoPushToken[other]"))
+        `when`(queue.claimed(anyList(), anyString(), anyInstant()))
+            .thenReturn(listOf(job.copy(type = NotificationType.NOTICE, installationId = "device")))
+        `when`(provider.send(anyList())).thenReturn(listOf(PushProviderResult(ticket = "ticket")))
+        dev.process(candidates)
+        verify(provider).send(listOf(PushMessage(job.token!!, "Notice", "Body", 2, 7, true)))
+    }
+
     private fun noticeJob(attempts: Int = 0) {
         `when`(queue.claimed(anyList(), anyString(), anyInstant()))
             .thenReturn(listOf(job.copy(type = NotificationType.NOTICE, attemptCount = attempts)))

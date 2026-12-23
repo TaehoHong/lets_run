@@ -53,7 +53,7 @@ class TestLoginHttpTest {
 
     @Test
     fun `two provisioned emails get distinct user IDs and can sign in again`() {
-        withContext("dev", "test-login") { context, mvc ->
+        withContext("develop") { context, mvc ->
             val accounts = context.getBean(UserAccountService::class.java)
             val users = context.getBean(UserService::class.java)
             val agreements = context.getBean(UserAgreementService::class.java)
@@ -100,7 +100,7 @@ class TestLoginHttpTest {
 
     @Test
     fun `wrong password and unregistered email return the same error without creating users`() {
-        withContext("local", "test-login") { context, mvc ->
+        withContext("develop") { context, mvc ->
             for ((email, password) in listOf(FIRST_EMAIL to SECOND_PASSWORD, "other@example.test" to FIRST_PASSWORD)) {
                 login(mvc, email, password).andExpect(status().isUnauthorized)
                     .andExpect(jsonPath("$.code").value("INVALID_TEST_LOGIN"))
@@ -116,14 +116,14 @@ class TestLoginHttpTest {
     @Test
     fun `the login route requires both an eligible profile and explicit accounts`() {
         for (profiles in listOf(
-            arrayOf("dev"), arrayOf("test-login"),
+            arrayOf("dev"), arrayOf("test-login"), arrayOf("production"), arrayOf("develop", "production"),
             arrayOf("dev", "test-login", "production"), arrayOf("dev", "test-login", "prod"),
         )) {
             withContext(*profiles) { _, mvc ->
                 login(mvc, FIRST_EMAIL, FIRST_PASSWORD).andExpect(status().isNotFound)
             }
         }
-        withContext("dev", "test-login", configured = false) { _, mvc ->
+        withContext("develop", configured = false) { _, mvc ->
             login(mvc, FIRST_EMAIL, FIRST_PASSWORD).andExpect(status().isNotFound)
         }
     }

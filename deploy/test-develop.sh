@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Run the actual switch logic against a disposable filesystem and fake processes.
+set -euo pipefail
+cd "$(dirname "$0")"
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+mkdir -p "$root"/{bin,sites-available,sites-enabled,app-dev/worker}
+export root PATH="$root/bin:$PATH"
+site="$root/sites-available/runtaeho-develop"
+cp nginx/runtaeho-develop.conf.example "$site"
+touch "$root/app-dev/.env.develop" "$root/app-dev/Dockerfile"
+echo isolated > "$root/app-dev/network"
+sed -e "s|/home/taeho/app-dev|$root/app-dev|g" -e "s|/etc/nginx/|$root/|g" \
+    blue-green-deploy-develop.sh > "$root/switch"
+cat > "$root/bin/tool" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+echo "$(basename "$0") $*" >> "$root/log"
+site="$root/sites-available/runtaeho-develop"
+case "$(basename "$0")" in
+    docker)
+        case "$1" in
+            run) echo "$*" | grep -q 'SPRING_PROFILES_ACTIVE=develop' ;;
+            inspect) echo 0 ;;
+        esac ;;
+    curl)
+        [[ ${UNHEALTHY:-0} == 0 || "$*" == *:12653/* ]] || exit 1
+        if [[ "$*" == */healthy-check ]]; then echo running-backend-develop
+        elif [[ "$*" == *:12652/* ]]; then echo blue
+        elif [[ "$*" == *:12654/* ]]; then echo green
+        else cat "$root/live"; fi ;;
+    nginx) [[ ${INVALID:-0} == 0 ]] ;;
+    systemctl)
+        [[ ${RELOAD_FAIL:-0} == 0 ]] || exit 1
+        if grep -q ':12652;' "$site"; then echo blue; else echo green; fi > "$root/live" ;;
+    flock|sleep) ;;
+esac
+EOF
+chmod +x "$root/bin/tool"
+for tool in flock docker curl nginx systemctl sleep; do ln -s tool "$root/bin/$tool"; done
+sha=1111111111111111111111111111111111111111
+digest=$(printf example | shasum -a 256 | cut -d' ' -f1)
+deploy() { printf example | bash "$root/switch" "$sha" "$digest"; }
+reject() { if "$@"; then echo "unexpected success" >&2; exit 1; fi; }
+sed 's|/usr/bin/sudo|echo|' develop-ssh-command.sh > "$root/forced"
+[[ $(SSH_ORIGINAL_COMMAND="deploy $sha $digest" bash "$root/forced") == "-n -- /home/taeho/app-dev/blue-green-deploy.sh $sha $digest" ]]
+SSH_ORIGINAL_COMMAND="deploy $sha $digest extra" reject bash "$root/forced"
+SSH_ORIGINAL_COMMAND="id" reject bash "$root/forced"
+reject bash "$root/switch" "$sha" "$digest" < /dev/null
+echo 'SPRING_DATASOURCE_URL=invalid' > "$root/app-dev/.env.develop"
+reject deploy
+echo 'GARMIN_ENABLED=true' > "$root/app-dev/.env.develop"
+reject deploy
+echo 'GARMIN_ENABLED=false' > "$root/app-dev/.env.develop"
+INVALID=1 reject deploy
+[[ ! -L "$root/sites-enabled/default" ]]
+deploy
+[[ $(cat "$root/app-dev/worker/active") == blue ]]
+[[ "$root/sites-enabled/default" -ef "$site" ]]
+UNHEALTHY=1 reject deploy
+INVALID=1 reject deploy
+[[ $(cat "$root/live") == blue && $(cat "$root/app-dev/worker/active") == blue ]]
+deploy
+[[ $(cat "$root/live") == green && $(cat "$root/app-dev/worker/active") == green ]]
+deploy
+[[ $(cat "$root/live") == blue && $(cat "$root/app-dev/worker/active") == blue ]]
+RELOAD_FAIL=1 reject deploy
+[[ $(cat "$root/live") == blue && $(cat "$root/app-dev/worker/active") == blue ]]
+if grep -Eq '1264[234]|running_back_(blue|green)|/home/taeho/app/' "$root/log"; then exit 1; fi
+echo "develop deployment checks passed"

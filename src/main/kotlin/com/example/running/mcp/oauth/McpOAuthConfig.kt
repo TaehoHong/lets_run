@@ -41,7 +41,7 @@ internal class McpOAuthConfig {
 }
 
 @Configuration(proxyBeanMethods = false)
-@Profile("mcp-local")
+@Profile("production")
 @ConditionalOnProperty(name = ["runtaeho.mcp.enabled", "runtaeho.mcp.oauth.enabled"], havingValue = "true")
 internal class LocalMcpOAuthConfig {
     @Bean

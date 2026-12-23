@@ -11,7 +11,8 @@ import java.net.http.HttpResponse
 import java.time.Duration
 
 data class PushProviderResult(val ticket: String? = null, val error: String? = null, val pending: Boolean = false)
-data class PushMessage(val token: String, val title: String, val body: String, val notificationId: Long, val userId: Long)
+data class PushMessage(val token: String, val title: String, val body: String, val notificationId: Long, val userId: Long,
+    val develop: Boolean = false)
 
 @Component
 class ExpoPushClient(
@@ -28,7 +29,9 @@ class ExpoPushClient(
             mapOf("to" to message.token, "title" to message.title.take(100), "body" to message.body.take(200),
                 "sound" to "default", "channelId" to "activity",
                 "data" to mapOf("notificationId" to message.notificationId.toString(),
-                    "recipientUserId" to message.userId.toString()))
+                    "recipientUserId" to message.userId.toString()).let { data ->
+                    if (message.develop) data + ("environment" to "develop") else data
+                })
         }, failed) { data ->
             // Expo tickets correspond to message order only when the complete array is valid.
             if (!data.isArray || data.size() != messages.size) failed("PROVIDER_RESPONSE")

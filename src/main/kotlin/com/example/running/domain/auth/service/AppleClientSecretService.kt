@@ -36,8 +36,8 @@ class AppleClientSecretService(
 
     @PostConstruct
     fun init() {
-        assert(appleFilePath != null)
-        appleCredential = objectMapper.readValue(readResourceAsString(appleFilePath!!), AppleCredential::class.java)
+        if (appleFilePath.isNullOrBlank()) return
+        appleCredential = objectMapper.readValue(readResourceAsString(appleFilePath), AppleCredential::class.java)
     }
 
     fun getCredential() = Credential(appleCredential!!.clientId!!, generateClientSecret())
