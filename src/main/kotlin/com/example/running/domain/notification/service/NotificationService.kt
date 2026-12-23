@@ -23,8 +23,13 @@ class NotificationService(
     @Transactional
     fun generateReminder(state: ReminderState, now: Instant = Instant.now()): Boolean {
         if (state.next > now) return false
+        NotificationPolicy.quietHoursEnd(now, state.timezone)?.let { morning ->
+            repository.advanceReminder(state, morning)
+            return false
+        }
         val key = NotificationPolicy.reminderKey(state.anchor, state.next)
-        if (!repository.advanceReminder(state, NotificationPolicy.followingReminderAt(state.anchor, state.next))) return false
+        if (!repository.advanceReminder(state,
+                NotificationPolicy.followingReminderAt(state.anchor, state.next, now))) return false
         if (!repository.isActive(state.userId)) return true
         val id = createLocalized(state.userId, NotificationType.RUNNING_REMINDER, key, null, now)
         events.publishEvent(NotificationsReadyForPush(listOf(id)))
