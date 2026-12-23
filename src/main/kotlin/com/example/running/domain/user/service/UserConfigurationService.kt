@@ -22,7 +22,7 @@ class UserConfigurationService(
 
     @Transactional
     fun getOrCreateForUpdate(userId: Long): UserConfiguration {
-        userConfigurationRepository.insertIgnore(userId)
+        userConfigurationRepository.insertOrLock(userId)
         return userConfigurationRepository.findByUserIdForUpdate(userId)
             ?: throw RuntimeException("사용자 설정을 찾을 수 없습니다.")
     }
