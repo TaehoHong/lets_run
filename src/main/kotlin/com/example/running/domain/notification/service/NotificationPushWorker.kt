@@ -2,7 +2,9 @@ package com.example.running.domain.notification.service
 
 import com.example.running.domain.notification.repository.*
 import org.springframework.stereotype.Service
+import java.time.Clock
 import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 
 @Service
@@ -12,28 +14,37 @@ class NotificationPushWorker(
     private val provider: ExpoPushClient,
     private val develop: DevelopPushTargets? = null,
 ) {
+    fun process(candidates: List<PushCandidate>, now: Instant) = process(candidates, Clock.fixed(now, ZoneOffset.UTC))
+
     // No @Transactional: claim and final eligibility gate commit before the external requests.
-    fun process(candidates: List<PushCandidate>, now: Instant = Instant.now()) {
+    fun process(candidates: List<PushCandidate>, clock: Clock = Clock.systemUTC()) {
         if (candidates.isEmpty()) return
         require(candidates.size <= 100)
         val lease = UUID.randomUUID().toString()
-        queue.claim(candidates, lease, now)
-        val jobs = queue.claimed(candidates.map { it.id }, lease, now)
+        val claimedAt = clock.instant()
+        queue.claim(candidates, lease, claimedAt)
+        val jobs = queue.claimed(candidates.map { it.id }, lease, claimedAt)
         if (jobs.isEmpty()) return
         val outcomes = mutableListOf<PushOutcome>()
         val sendJobs = jobs.filter { it.ticketId == null }
-        val content = repository.pushContent(sendJobs, now)
+        val content = repository.pushContent(sendJobs, claimedAt)
+        val deliveryAt = clock.instant()
         val prepared = sendJobs.filter { job ->
+            val resumeAt = job.resumeAt(deliveryAt)
             when {
                 job.attemptCount >= 5 -> {
-                    outcomes += PushOutcome(job.id, lease, "FAILED", now, "ATTEMPTS_EXHAUSTED")
+                    outcomes += PushOutcome(job.id, lease, "FAILED", deliveryAt, "ATTEMPTS_EXHAUSTED")
                     false
                 }
                 !job.validBinding || job.token == null || !job.configuration.allows(job.type) ||
                     develop?.allows(job.userId, job.installationId, job.token) == false ||
                     (job.type == NotificationType.RUNNING_REMINDER && (job.anchor == null ||
                         !NotificationPolicy.isCurrentReminder(job.sourceKey, job.anchor))) || content[job.id] == null -> {
-                    outcomes += PushOutcome(job.id, lease, "CANCELLED", now)
+                    outcomes += PushOutcome(job.id, lease, "CANCELLED", deliveryAt)
+                    false
+                }
+                resumeAt != null -> {
+                    outcomes += PushOutcome(job.id, lease, "PENDING", resumeAt)
                     false
                 }
                 else -> true
@@ -43,9 +54,16 @@ class NotificationPushWorker(
         val deliveryLease = UUID.randomUUID().toString()
         val deliveryJobs = prepared + receiptJobs
         val winners = if (deliveryJobs.isEmpty()) emptySet() else queue.beginDelivery(deliveryJobs, lease, deliveryLease)
-        val sending = prepared.filter { it.id in winners }
-        prepared.filter { it.id !in winners }.forEach {
-            outcomes += PushOutcome(it.id, lease, "PENDING", Instant.now().plusSeconds(1))
+        // Acquiring the delivery lease can cross 21:00. Only its owner can return the unused attempt.
+        val sendAt = clock.instant()
+        val sending = prepared.filter { job ->
+            if (job.id !in winners) {
+                outcomes += PushOutcome(job.id, lease, "PENDING", sendAt.plusSeconds(1))
+                return@filter false
+            }
+            val resumeAt = job.resumeAt(sendAt) ?: return@filter true
+            outcomes += PushOutcome(job.id, deliveryLease, "PENDING", resumeAt, releaseAttempt = true)
+            false
         }
         if (sending.isNotEmpty()) {
             val results = provider.send(sending.map { job ->
@@ -86,6 +104,9 @@ class NotificationPushWorker(
         }
         queue.finish(outcomes)
     }
+
+    private fun PushJob.resumeAt(now: Instant): Instant? =
+        if (type == NotificationType.RUNNING_REMINDER) NotificationPolicy.quietHoursEnd(now, configuration.timezone) else null
 
     private val sendRetryErrors = setOf("PROVIDER_UNAVAILABLE", "PROVIDER_RESPONSE", "PROVIDER_RATE_LIMITED", "MessageRateExceeded", "INTERRUPTED")
     private val receiptRetryErrors = setOf("PROVIDER_UNAVAILABLE", "PROVIDER_RATE_LIMITED", "INTERRUPTED")

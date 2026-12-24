@@ -24,10 +24,10 @@ class InvitePageController(
     @GetMapping("/i")
     fun install(request: HttpServletRequest, response: HttpServletResponse) = write(request, response, null)
 
-    /** 형식이 틀리거나 더 이상 쓸 수 없는 코드는 구분하지 않고 설치 페이지를 보여준다. */
-    @GetMapping("/i/{code}")
-    fun invite(@PathVariable code: String, request: HttpServletRequest, response: HttpServletResponse) =
-        write(request, response, service.inviter(code)?.let { Invite(code.lowercase(Locale.ROOT), it) })
+    /** 형식이 틀리거나 더 이상 쓸 수 없는 초대는 구분하지 않고 설치 페이지를 보여준다. */
+    @GetMapping("/i/{token}")
+    fun invite(@PathVariable token: String, request: HttpServletRequest, response: HttpServletResponse) =
+        write(request, response, service.inviter(token)?.let { Invite(token, it) })
 
     @GetMapping(PREVIEW_PATH)
     fun preview(): ResponseEntity<ClassPathResource> = ResponseEntity.ok()

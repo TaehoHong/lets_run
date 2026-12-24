@@ -91,7 +91,7 @@ class WeeklyGoalDatabaseTest @Autowired constructor(
     fun `progress uses the league week and counts only accepted runs`() {
         run(1000, MONDAY_START)
         run(500, MONDAY_START.plusHours(3))
-        run(2500, SUNDAY_END)
+        run(2500, SUNDAY_END, pointEligible = false)
         run(9000, SUNDAY_END.plusSeconds(1))
         run(9000, MONDAY_START.plusDays(2), PERSONAL_ONLY)
         run(9000, MONDAY_START.plusDays(3), DUPLICATE)
@@ -104,8 +104,24 @@ class WeeklyGoalDatabaseTest @Autowired constructor(
     }
 
     @Test
+    fun `only point eligible weeks extend the streak and earn a rest pass`() {
+        run(5_000, MONDAY_START.minusWeeks(3), pointEligible = false)
+        (0L..2L).forEach { run(500, MONDAY_START.minusWeeks(it)) }
+
+        val goal = goals.get(runner)
+        assertEquals(3, goal.streakWeeks)
+        assertEquals(false, goal.hasRestPass)
+
+        run(500, MONDAY_START.minusWeeks(3).plusDays(1))
+        val repaired = goals.get(runner)
+        assertEquals(4, repaired.streakWeeks)
+        assertTrue(repaired.hasRestPass)
+    }
+
+    @Test
     fun `a rest pass holds the streak and a late upload repairs the missed week`() {
         (2L..5L).forEach { run(1000, MONDAY_START.minusWeeks(it)) }
+        run(1000, MONDAY_START.minusWeeks(1), pointEligible = false)
         val rested = goals.get(runner)
         assertEquals(4, rested.streakWeeks)
         assertTrue(rested.restedLastWeek)
@@ -144,11 +160,13 @@ class WeeklyGoalDatabaseTest @Autowired constructor(
         }
     }
 
-    private fun run(distance: Int, end: OffsetDateTime, status: RunningAcceptanceStatus = ACCEPTED) {
+    private fun run(
+        distance: Int, end: OffsetDateTime, status: RunningAcceptanceStatus = ACCEPTED, pointEligible: Boolean = true,
+    ) {
         tx.executeWithoutResult {
             em.persist(RunningRecord(user = em.getReference(User::class.java, runner), distance = distance,
                 durationSec = 360, startDatetime = end.minusMinutes(6), endDatetime = end, source = LIVE)
-                .apply { finishAcceptance(status, false) })
+                .apply { finishAcceptance(status, pointEligible) })
         }
     }
 

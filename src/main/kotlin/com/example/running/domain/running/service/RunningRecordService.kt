@@ -13,6 +13,7 @@ import com.example.running.exception.ApiException
 import com.example.running.domain.user.service.UserConfigurationService
 import java.time.Instant
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
 @Service
@@ -52,13 +53,19 @@ class RunningRecordService(
             .let { RunningRecordDetailDto(it) }
     }
 
-    @Transactional(rollbackFor = [Exception::class])
-    fun updateShoe(userId: Long, runningRecordId: Long, shoeId: Long): RunningRecordDetailDto {
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
+    fun updateShoe(
+        userId: Long, runningRecordId: Long, shoeId: Long, onlyIfUnlinked: Boolean = false,
+    ): RunningRecordDetailDto {
+        // Same lock order as /end. The user lock also serializes totals and achievement checks.
         configurations.getOrCreateForUpdate(userId)
-        val runningRecord = getEndedStatisticRecordByIdAndUserId(runningRecordId, userId)
-        val shoe = shoeService.getActiveShoe(userId, shoeId)
+        val runningRecord = runningRecordRepository.findOwnedForUpdate(runningRecordId, userId)
+            ?.takeIf { it.isEnd && it.isStatisticIncluded }
+            ?: throw ApiException(ApiError.NOT_AUTHORIZED)
         val previousShoeId = runningRecord.shoe?.id
+        if (onlyIfUnlinked && previousShoeId != null) return RunningRecordDetailDto(runningRecord)
 
+        val shoe = shoeService.getActiveShoe(userId, shoeId)
         if (previousShoeId != shoe.id) {
             runningRecord.shoe = shoe
 

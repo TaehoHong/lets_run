@@ -26,6 +26,7 @@ import com.example.running.domain.running.service.RunningValidationService
 import com.example.running.domain.running.service.RunningAcceptanceService
 import com.example.running.domain.running.repository.RunningRecordItemRepository
 import com.example.running.domain.user.service.UserConfigurationService
+import com.example.running.domain.shoe.entity.Shoe
 import com.example.running.domain.shoe.service.ShoeService
 import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.repository.UserRepository
@@ -44,6 +45,8 @@ import org.springframework.http.converter.json.MappingJackson2HttpMessageConvert
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import java.time.DayOfWeek
@@ -60,7 +63,8 @@ class RunningRecordControllerEndTimestampTest {
     )
     private val configurations = mock(UserConfigurationService::class.java)
     private val validation = RunningValidationService()
-    private val recordService = RunningRecordService(repository, mock(ShoeService::class.java), configurations, validation)
+    private val shoes = mock(ShoeService::class.java)
+    private val recordService = RunningRecordService(repository, shoes, configurations, validation)
     private val participantRepository = mock(LeagueParticipantRepository::class.java)
     private val sessionService = mock(LeagueSessionService::class.java)
     private val userLeagueInfoService = mock(UserLeagueInfoService::class.java)
@@ -111,6 +115,22 @@ class RunningRecordControllerEndTimestampTest {
     @AfterEach
     fun tearDown() {
         SecurityContextHolder.clearContext()
+    }
+
+    @Test
+    fun `a delayed initial patch cannot overwrite a detail edit and end retries keep the edit`() {
+        fun save(body: String, expected: Int) {
+            mvc.perform(patch("/api/v1/running/77/shoe").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk).andExpect(jsonPath("$.shoeId").value(expected))
+        }
+        `when`(shoes.getActiveShoe(7, 1)).thenReturn(Shoe(1))
+        `when`(shoes.getActiveShoe(7, 2)).thenReturn(Shoe(2))
+        endRecord(request)
+        save("""{"shoeId":1,"onlyIfUnlinked":true}""", 1)
+        save("""{"shoeId":2}""", 2)
+        save("""{"shoeId":1,"onlyIfUnlinked":true}""", 2)
+        endRecord(request)
+        assertEquals(2L, record.shoe?.id)
     }
 
     @Test

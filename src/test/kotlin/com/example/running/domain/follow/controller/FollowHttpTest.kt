@@ -9,6 +9,9 @@ import com.example.running.domain.follow.controller.dto.FriendLookupResponse
 import com.example.running.domain.follow.controller.dto.FriendProfileResponse
 import com.example.running.domain.follow.controller.dto.FriendRankingEntry
 import com.example.running.domain.follow.controller.dto.FriendRankingResponse
+import com.example.running.domain.follow.controller.dto.FriendResponse
+import com.example.running.domain.follow.controller.dto.InvitationLinkResponse
+import com.example.running.domain.follow.controller.dto.InvitationResponse
 import com.example.running.domain.follow.service.FollowService
 import com.example.running.exception.ControllerAdvice
 import com.example.running.security.SecurityConfig
@@ -140,13 +143,52 @@ class FollowHttpTest {
 
     @Test
     fun `accepting an invitation needs a login and uses only the JWT owner`() {
-        val body = """{"code":"abcde12345","userId":99}"""
+        val body = """{"invitationId":31,"userId":99}"""
         mvc.perform(post("/api/v1/friends/invitations/accept").contentType(MediaType.APPLICATION_JSON).content(body))
             .andExpect(status().isUnauthorized)
         verifyNoInteractions(friends)
         mvc.perform(post("/api/v1/friends/invitations/accept").header("Authorization", "Bearer runner")
             .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk)
-        verify(friends).acceptInvitation(7, "abcde12345")
+        verify(friends).acceptInvitation(7, 31)
+        mvc.perform(post("/api/v1/friends/invitations/dismiss").header("Authorization", "Bearer runner")
+            .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk)
+        verify(friends).dismissInvitation(7, 31)
+    }
+
+    @Test
+    fun `friend codes are not credentials for invitations`() {
+        for (path in listOf("open", "accept", "dismiss")) {
+            mvc.perform(post("/api/v1/friends/invitations/$path").header("Authorization", "Bearer runner")
+                .contentType(MediaType.APPLICATION_JSON).content("""{"code":"abcde12345"}"""))
+                .andExpect(status().isBadRequest)
+        }
+        verifyNoInteractions(friends)
+    }
+
+    @Test
+    fun `invitation links and pending accounts are private`() {
+        val base = "/api/v1/friends/invitations"
+        val token = "a".repeat(32)
+        val body = """{"token":"$token","userId":99}"""
+        mvc.perform(post(base)).andExpect(status().isUnauthorized)
+        mvc.perform(get("$base/pending")).andExpect(status().isUnauthorized)
+        mvc.perform(post("$base/open").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isUnauthorized)
+        verifyNoInteractions(friends)
+        val receipt = InvitationResponse(31, FriendResponse(12, "Friend", null))
+        `when`(friends.issueInvitation(7)).thenReturn(InvitationLinkResponse(token))
+        `when`(friends.openInvitation(7, token)).thenReturn(receipt)
+        `when`(friends.pendingInvitations(7)).thenReturn(listOf(receipt))
+        mvc.perform(post(base).header("Authorization", "Bearer runner")).andExpect(status().isOk)
+            .andExpect(content().json("""{"token":"$token"}""", true))
+        mvc.perform(get("$base/pending").header("Authorization", "Bearer runner")).andExpect(status().isOk)
+            .andExpect(jsonPath("$[0].id").value(31)).andExpect(jsonPath("$[0].inviter.id").value(12))
+        mvc.perform(post("$base/open").header("Authorization", "Bearer runner")
+            .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk)
+            .andExpect(content().json("""{"id":31,"inviter":{"id":12,"nickname":"Friend","avatar":null}}""", true))
+        verify(friends).issueInvitation(7)
+        verify(friends).pendingInvitations(7)
+        verify(friends).openInvitation(7, token)
     }
 
     private fun page(path: String, userAgent: String, language: String = "ko-KR"): String =
@@ -156,23 +198,24 @@ class FollowHttpTest {
 
     @Test
     fun `an anonymous visitor sees the escaped inviter and the way into the app for their phone`() {
-        `when`(friends.inviter("ABCDE12345")).thenReturn("<b>\"달리미")
+        val token = "abcdef0123456789".repeat(2)
+        `when`(friends.inviter(token)).thenReturn("<b>\"달리미")
 
-        val iphone = page("/i/ABCDE12345", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)")
+        val iphone = page("/i/$token", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)")
         assertTrue(iphone.contains("<h1>&lt;b&gt;&quot;달리미님이 함께 달리재요</h1>"), iphone)
         assertTrue(iphone.contains("""property="og:title" content="&lt;b&gt;&quot;달리미님이 함께 달리재요""""))
         assertTrue(iphone.contains("""property="og:image" content="https://dev-api-run-taeho.com/i/preview.png""""))
-        assertTrue(iphone.contains("""href="app://user/friends?invite=abcde12345""""))
+        assertTrue(iphone.contains("""href="app://user/friends?invite=$token""""))
         assertTrue(iphone.contains("apps.apple.com") && !iphone.contains("play.google.com"))
         assertFalse(iphone.contains("<b>"))
 
-        val android = page("/i/ABCDE12345", "Mozilla/5.0 (Linux; Android 16)", "ja-JP")
-        assertTrue(android.contains("intent://user/friends?invite=abcde12345#Intent;scheme=app;package=com.runtaeho.runtaeho;"), android)
-        assertTrue(android.contains("&amp;referrer=friend_invite%3Dabcde12345"))
-        assertTrue(android.contains("%26referrer%3Dfriend_invite%253Dabcde12345;end"))
+        val android = page("/i/$token", "Mozilla/5.0 (Linux; Android 16)", "ja-JP")
+        assertTrue(android.contains("intent://user/friends?invite=$token#Intent;scheme=app;package=com.runtaeho.runtaeho;"), android)
+        assertTrue(android.contains("&amp;referrer=friend_invite%3D$token"))
+        assertTrue(android.contains("%26referrer%3Dfriend_invite%253D$token;end"))
         assertTrue(android.contains("""<html lang="ja">""") && !android.contains("apps.apple.com"))
 
-        val desktop = page("/i/ABCDE12345", "kakaotalk-scrap/1.0")
+        val desktop = page("/i/$token", "kakaotalk-scrap/1.0")
         assertTrue(desktop.contains("휴대폰에서 이 링크를 열어 주세요.") && !desktop.contains("app://"))
     }
 

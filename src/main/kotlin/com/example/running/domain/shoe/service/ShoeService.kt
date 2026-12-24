@@ -90,11 +90,6 @@ class ShoeService(
         }
     }
 
-    fun findMainShoe(userId: Long): ShoeDto? {
-        return shoeRepository.findFirstByUserIdAndIsMainTrueAndIsEnabledTrueAndIsDeletedFalseOrderByIdDesc(userId)
-            ?.let { ShoeDto(it) }
-    }
-
     @Transactional(rollbackFor = [Exception::class])
     fun updateTotalDistance(id: Long, distance: Int) {
         shoeRepository.updateTotalDistanceById(id, distance)

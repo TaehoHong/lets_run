@@ -2,6 +2,8 @@ package com.example.running.domain.follow.controller
 
 import com.example.running.domain.follow.controller.dto.FriendCodeRequest
 import com.example.running.domain.follow.controller.dto.FriendSharingRequest
+import com.example.running.domain.follow.controller.dto.InvitationActionRequest
+import com.example.running.domain.follow.controller.dto.InvitationTokenRequest
 import com.example.running.domain.follow.service.FollowService
 import com.example.running.exception.ApiError
 import com.example.running.exception.ApiException
@@ -36,10 +38,31 @@ class FollowController(private val service: FollowService) {
         authenticateWithUser { service.follow(it, code(request)) }
     }
 
-    @PostMapping("/invitations/accept")
-    fun acceptInvitation(@RequestBody request: FriendCodeRequest) {
-        authenticateWithUser { service.acceptInvitation(it, code(request)) }
+    @PostMapping("/invitations")
+    fun issueInvitation() = authenticateWithUser(service::issueInvitation)
+
+    @PostMapping("/invitations/open")
+    fun openInvitation(@RequestBody request: InvitationTokenRequest) = authenticateWithUser {
+        val token = request.token?.textValue() ?: throw ApiException(ApiError.INVALID_FRIEND_REQUEST)
+        service.openInvitation(it, token)
     }
+
+    @GetMapping("/invitations/pending")
+    fun pendingInvitations() = authenticateWithUser(service::pendingInvitations)
+
+    @PostMapping("/invitations/accept")
+    fun acceptInvitation(@RequestBody request: InvitationActionRequest) {
+        authenticateWithUser { service.acceptInvitation(it, invitationId(request)) }
+    }
+
+    @PostMapping("/invitations/dismiss")
+    fun dismissInvitation(@RequestBody request: InvitationActionRequest) {
+        authenticateWithUser { service.dismissInvitation(it, invitationId(request)) }
+    }
+
+    private fun invitationId(request: InvitationActionRequest): Long =
+        request.invitationId?.takeIf { it.isIntegralNumber && it.canConvertToLong() && it.longValue() > 0 }
+            ?.longValue() ?: throw ApiException(ApiError.INVALID_FRIEND_REQUEST)
 
     @DeleteMapping("/following/{targetId}")
     fun unfollow(@PathVariable targetId: Long) {

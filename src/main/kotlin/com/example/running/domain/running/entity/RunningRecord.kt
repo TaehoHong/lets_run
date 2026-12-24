@@ -114,9 +114,8 @@ class RunningRecord(
         user = User(id = 0)
     )
 
-    constructor(userId: Long, shoeId: Long? = null, startDateTime: OffsetDateTime): this(
+    constructor(userId: Long, startDateTime: OffsetDateTime): this(
         user = User(id = userId),
-        shoe = shoeId?.let{ Shoe(id = it) },
         startDatetime = startDateTime,
     )
 

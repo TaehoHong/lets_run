@@ -1,7 +1,10 @@
 package com.example.running.domain.goal.service
 
+import com.example.running.domain.league.service.LeagueSessionService
+import com.example.running.domain.running.repository.AcceptedRun
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.temporal.TemporalAdjusters
 
 data class WeeklyStreak(
@@ -18,7 +21,15 @@ data class WeeklyStreak(
 object WeeklyStreakPolicy {
     private const val WEEKS_PER_REST_PASS = 4
 
-    fun weekOf(date: LocalDate): LocalDate = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    private fun weekOf(time: OffsetDateTime): LocalDate =
+        time.atZoneSameInstant(LeagueSessionService.SEOUL_ZONE).toLocalDate()
+            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+
+    /** The board and the lifetime achievement use the same weeks, including eligible runs under 1 km. */
+    fun forRuns(runs: List<AcceptedRun>, asOf: OffsetDateTime): WeeklyStreak {
+        val weeks = runs.mapNotNullTo(mutableSetOf()) { if (it.pointEligible) weekOf(it.endedAt) else null }
+        return calculate(weeks, weekOf(asOf))
+    }
 
     /** Weeks are identified by their Monday. The current week cannot break the streak yet. */
     fun calculate(runWeeks: Set<LocalDate>, currentWeek: LocalDate): WeeklyStreak {

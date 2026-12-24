@@ -26,6 +26,12 @@ data class FriendLookupResponse(
     override fun toString() = "FriendLookupResponse"
 }
 
+data class InvitationLinkResponse(val token: String) {
+    override fun toString() = "InvitationLinkResponse"
+}
+
+data class InvitationResponse(val id: Long, val inviter: FriendResponse)
+
 data class FriendRankingResponse(
     @get:JsonFormat(shape = JsonFormat.Shape.STRING)
     val startDate: LocalDate,

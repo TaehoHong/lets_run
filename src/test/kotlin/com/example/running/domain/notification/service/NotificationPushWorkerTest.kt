@@ -7,6 +7,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.ArgumentMatchers.*
 import org.mockito.Mockito.*
+import java.time.Clock
 import java.time.Instant
 import kotlin.test.*
 
@@ -28,6 +29,57 @@ class NotificationPushWorkerTest {
         `when`(queue.claimed(anyList(), anyString(), anyInstant())).thenReturn(listOf(job))
         `when`(queue.beginDelivery(anyList(), anyString(), anyString())).thenReturn(setOf(1L))
         doAnswer { call -> finished = call.getArgument(0); null }.`when`(queue).finish(anyList())
+    }
+
+    @Test
+    fun `a delayed reminder and a retry wait until local nine without consuming an attempt`() {
+        val seoul = job.copy(configuration = NotificationConfiguration(pushEnabled = true, timezone = "Asia/Seoul"))
+        `when`(queue.claimed(anyList(), anyString(), anyInstant()))
+            .thenReturn(listOf(seoul, seoul.copy(id = 2, attemptCount = 1)))
+        val content = NotificationText("ko", "Reminder", "Body")
+        `when`(repository.pushContent(anyList(), anyInstant())).thenReturn(mapOf(1L to content, 2L to content))
+
+        worker.process(candidates + PushCandidate(2, "PENDING"), Instant.parse("2026-10-13T12:00:15Z"))
+
+        verifyNoInteractions(provider)
+        verify(queue, never()).beginDelivery(anyList(), anyString(), anyString())
+        assertEquals(listOf(1L, 2L), finished.map { it.id })
+        assertTrue(finished.all { it.status == "PENDING" && it.next == Instant.parse("2026-10-14T00:00:00Z") })
+    }
+
+    @Test
+    fun `a reminder crossing 21 while waiting for the delivery lock is deferred before provider send`() {
+        val clock = mock(Clock::class.java)
+        val evening = Instant.parse("2026-10-13T20:59:59Z")
+        `when`(clock.instant()).thenReturn(evening)
+        `when`(repository.pushContent(anyList(), anyInstant()))
+            .thenReturn(mapOf(1L to NotificationText("ko", "Reminder", "Body")))
+        doAnswer {
+            `when`(clock.instant()).thenReturn(evening.plusSeconds(1))
+            setOf(1L)
+        }.`when`(queue).beginDelivery(anyList(), anyString(), anyString())
+
+        worker.process(candidates, clock)
+
+        verifyNoInteractions(provider)
+        assertEquals("PENDING", finished.single().status)
+        assertTrue(finished.single().releaseAttempt)
+        assertEquals(Instant.parse("2026-10-14T09:00:00Z"), finished.single().next)
+    }
+
+    @Test
+    fun `local nine allows the reminder and night does not block receipt polling`() {
+        `when`(repository.pushContent(anyList(), anyInstant()))
+            .thenReturn(mapOf(1L to NotificationText("ko", "Reminder", "Body")))
+        `when`(provider.send(anyList())).thenReturn(listOf(PushProviderResult(ticket = "ticket")))
+        worker.process(candidates, Instant.parse("2026-10-13T09:00:00Z"))
+        assertEquals("RECEIPT_PENDING", finished.single().status)
+
+        `when`(queue.claimed(anyList(), anyString(), anyInstant())).thenReturn(listOf(job.copy(ticketId = "ticket")))
+        `when`(provider.receipts(listOf("ticket"))).thenReturn(mapOf("ticket" to PushProviderResult()))
+        worker.process(candidates, Instant.parse("2026-10-13T21:00:00Z"))
+        assertEquals("PROVIDER_ACCEPTED", finished.single().status)
+        verify(provider, times(1)).send(anyList())
     }
 
     @Test

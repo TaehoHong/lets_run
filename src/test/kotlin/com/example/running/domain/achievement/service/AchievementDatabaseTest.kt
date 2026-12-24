@@ -14,7 +14,11 @@ import com.example.running.domain.running.enums.RunningAcceptanceStatus.ACCEPTED
 import com.example.running.domain.running.enums.RunningAcceptanceStatus.PERSONAL_ONLY
 import com.example.running.domain.running.enums.RunningRecordSource.LIVE
 import com.example.running.domain.running.repository.RunningRecordRepository
+import com.example.running.domain.running.service.RunningRecordService
+import com.example.running.domain.running.service.RunningValidationService
 import com.example.running.domain.shoe.entity.Shoe
+import com.example.running.domain.shoe.repository.ShoeRepository
+import com.example.running.domain.shoe.service.ShoeService
 import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.repository.UserConfigurationRepository
 import com.example.running.domain.user.service.UserConfigurationService
@@ -37,6 +41,7 @@ import java.time.ZoneOffset
 import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -46,16 +51,18 @@ import kotlin.test.assertTrue
 @SpringJUnitConfig(AchievementDatabaseTest.Config::class)
 class AchievementDatabaseTest @Autowired constructor(
     private val achievements: AchievementService,
+    private val records: RunningRecordService,
     private val titles: TitleService,
     private val jdbc: JdbcTemplate,
     private val tx: TransactionTemplate,
 ) {
     @Configuration
     @EnableJpaRepositories(basePackageClasses = [AchievementRepository::class, UserConfigurationRepository::class,
-        RunningRecordRepository::class, UserPointRepository::class])
+        RunningRecordRepository::class, ShoeRepository::class, UserPointRepository::class])
     @Import(AvatarEquipmentDatabaseTest.Config::class, AchievementService::class, TitleService::class,
         AchievementProgressService::class, AchievementCountRepository::class, UserConfigurationService::class,
-        NotificationRepository::class, UserPointService::class, UserPointHistoryService::class)
+        NotificationRepository::class, UserPointService::class, UserPointHistoryService::class,
+        RunningRecordService::class, RunningValidationService::class, ShoeService::class)
     class Config
 
     @PersistenceContext private lateinit var em: EntityManager
@@ -133,6 +140,18 @@ class AchievementDatabaseTest @Autowired constructor(
     }
 
     @Test
+    fun `weekly achievement ignores pre-cutoff weeks and counts eligible runs below one kilometre`() {
+        run(5_000, daysAgo = 21, eligible = false)
+        (0L..2L).forEach { run(500, daysAgo = it * 7) }
+        val streak = achievements.getMine(runner).categories.single { it.code == "WEEKLY_STREAK" }
+        assertEquals(3L, streak.value)
+        assertTrue(achievements.check(runner).achievements.none { it.code == "WEEKLY_STREAK" })
+
+        run(500, daysAgo = 21)
+        assertTrue("작심삼일 탈출" in achievements.check(runner).titles)
+    }
+
+    @Test
     fun `shoes count once each and a past streak still counts after it broke`() {
         val shoes = List(3) { shoe() }
         shoes.forEach { run(1_000, shoe = it) }
@@ -142,6 +161,92 @@ class AchievementDatabaseTest @Autowired constructor(
         assertEquals(3, values["SHOE"])
         assertEquals(4, values["WEEKLY_STREAK"])
         assertTrue("작심삼일 탈출" in achievements.check(runner).titles)
+    }
+
+    @Test
+    fun `only one initial shoe wins and concurrent checks pay the third shoe once`() {
+        val first = shoe()
+        run(1_000, first)
+        run(1_000, shoe())
+        val record = run(1_000)
+        val choices = listOf(shoe(), shoe())
+        val before = achievements.check(runner)
+        fun shoeCount() = achievements.getMine(runner).categories.single { it.code == "SHOE" }.value
+        assertEquals(2L, shoeCount())
+        assertFalse(achievements.getMine(runner).hasPending)
+
+        val barrier = CyclicBarrier(2)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val results = choices.map { id ->
+                executor.submit(Callable {
+                    barrier.await(5, TimeUnit.SECONDS)
+                    val saved = records.updateShoe(runner, record, id, onlyIfUnlinked = true)
+                    saved.shoeId to achievements.check(runner).rewardPoint
+                })
+            }.map { it.get(10, TimeUnit.SECONDS) }
+            val winner = checkNotNull(results.map { it.first }.distinct().single())
+            assertTrue(winner in choices)
+            assertEquals(listOf(0, 200), results.map { it.second }.sorted())
+            assertEquals(before.totalPoint + 200, count("SELECT point FROM user_point WHERE user_id = $runner"))
+            assertEquals(3L, shoeCount())
+            assertEquals(1_000, count("SELECT total_distance FROM shoe WHERE id = $winner"))
+
+            records.updateShoe(runner, record, first)
+            val replay = records.updateShoe(runner, record, winner, onlyIfUnlinked = true)
+            assertEquals(first, replay.shoeId)
+            assertEquals(2L, shoeCount())
+            assertEquals(0, count("SELECT total_distance FROM shoe WHERE id = $winner"))
+            assertEquals(2_000, count("SELECT total_distance FROM shoe WHERE id = $first"))
+            records.updateShoe(runner, record, winner)
+            assertEquals(0, achievements.check(runner).rewardPoint)
+        } finally { executor.shutdownNow() }
+    }
+
+    @Test
+    fun `a replay racing an uncommitted detail edit keeps the edit and grants no third shoe`() {
+        val worn = shoe()
+        val suggested = shoe()
+        run(1_000, worn)
+        run(1_000, shoe())
+        val record = run(5_000)
+        val before = achievements.check(runner)
+        val executor = Executors.newSingleThreadExecutor()
+        val barrier = CyclicBarrier(2)
+        try {
+            val replay = checkNotNull(tx.execute {
+                records.updateShoe(runner, record, worn)
+                executor.submit(Callable {
+                    // A second connection cannot see the detail transaction's uncommitted write.
+                    val preview = records.getDto(runner, record)
+                    barrier.await(5, TimeUnit.SECONDS)
+                    val saved = records.updateShoe(runner, record, suggested, onlyIfUnlinked = true)
+                    preview.shoeId to saved.shoeId
+                }).also { barrier.await(5, TimeUnit.SECONDS) }
+            })
+            assertEquals(null to worn, replay.get(10, TimeUnit.SECONDS))
+            assertEquals(6_000, count("SELECT total_distance FROM shoe WHERE id = $worn"))
+            assertEquals(0, count("SELECT total_distance FROM shoe WHERE id = $suggested"))
+            assertEquals(before.totalPoint, achievements.check(runner).totalPoint)
+            assertEquals(2L, achievements.getMine(runner).categories.single { it.code == "SHOE" }.value)
+        } finally { executor.shutdownNow() }
+    }
+
+    @Test
+    fun `rolled back shoe changes do not affect distance or the next achievement check`() {
+        val record = run(1_000)
+        val choice = shoe()
+        run(999, shoe())
+        achievements.check(runner)
+        tx.executeWithoutResult {
+            records.updateShoe(runner, record, choice, onlyIfUnlinked = true)
+            assertEquals(1_000, count("SELECT total_distance FROM shoe WHERE id = $choice"))
+            it.setRollbackOnly()
+        }
+        assertEquals(0, count("SELECT total_distance FROM shoe WHERE id = $choice"))
+        assertEquals(0, achievements.check(runner).rewardPoint)
+        records.updateShoe(runner, record, choice, onlyIfUnlinked = true)
+        assertEquals(100, achievements.check(runner).rewardPoint)
     }
 
     @Test
@@ -209,13 +314,13 @@ class AchievementDatabaseTest @Autowired constructor(
     })
 
     private fun run(distance: Int, shoe: Long? = null, daysAgo: Long = 0, eligible: Boolean = true,
-                    status: RunningAcceptanceStatus = ACCEPTED) {
+                    status: RunningAcceptanceStatus = ACCEPTED): Long {
         val end = now.minusDays(daysAgo)
-        tx.executeWithoutResult {
-            em.persist(RunningRecord(user = em.getReference(User::class.java, runner),
+        return checkNotNull(tx.execute {
+            RunningRecord(user = em.getReference(User::class.java, runner),
                 shoe = shoe?.let { em.getReference(Shoe::class.java, it) }, distance = distance, durationSec = 360,
                 startDatetime = end.minusMinutes(6), endDatetime = end, source = LIVE)
-                .apply { finishAcceptance(status, eligible) })
-        }
+                .apply { finishAcceptance(status, eligible) }.also(em::persist).id
+        })
     }
 }

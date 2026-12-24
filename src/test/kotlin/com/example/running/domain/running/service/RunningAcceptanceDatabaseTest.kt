@@ -187,8 +187,8 @@ class RunningAcceptanceDatabaseTest {
     }
 
     @Test
-    fun `concurrent main shoe registrations leave one main and a new start preserves the offline draft`() {
-        val starts = RunningStartService(shoes, recordService, configurations)
+    fun `concurrent registrations leave one main but new runs start unlinked and preserve the offline draft`() {
+        val starts = RunningStartService(recordService, configurations)
         val draft = transaction.execute { starts.startRecord(userId, start).id }!!
         val barrier = CyclicBarrier(2)
         val executor = Executors.newFixedThreadPool(2)
@@ -203,7 +203,7 @@ class RunningAcceptanceDatabaseTest {
             val main = jdbc.queryForList("SELECT id FROM shoe WHERE user_id=? AND is_main=1", Long::class.java, userId).single()
             assertTrue(main in registered)
             val fresh = transaction.execute { starts.startRecord(userId, start.plusHours(1)).id }!!
-            assertEquals(main, jdbc.queryForObject("SELECT shoe_id FROM running_record WHERE id=?", Long::class.java, fresh))
+            assertNull(jdbc.queryForObject("SELECT shoe_id FROM running_record WHERE id=?", Long::class.javaObjectType, fresh))
             assertEquals(false, jdbc.queryForObject("SELECT is_end FROM running_record WHERE id=?", Boolean::class.java, draft))
         } finally {
             executor.shutdownNow()

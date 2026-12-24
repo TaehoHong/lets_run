@@ -40,19 +40,16 @@ class WeeklyGoalService(
         val (start, end) = sessions.calculateSeasonPeriod()
         val weekStart = start.toSeoulDate()
         val weekEnd = end.toSeoulDate()
-        val runs = records.findAcceptedRuns(userId).map { it.endedAt.toSeoulDate() to it.distance }
-        val thisWeek = runs.filter { (date) -> date in weekStart..weekEnd }
-        val streak = WeeklyStreakPolicy.calculate(
-            runs.mapTo(mutableSetOf()) { (date) -> WeeklyStreakPolicy.weekOf(date) },
-            weekStart,
-        )
+        val runs = records.findAcceptedRuns(userId)
+        val thisWeek = runs.filter { it.endedAt.toSeoulDate() in weekStart..weekEnd }
+        val streak = WeeklyStreakPolicy.forRuns(runs, start)
         return WeeklyGoalResponse(
             goalType = configuration?.weeklyGoalType,
             goalValue = configuration?.weeklyGoalValue,
             weekStart = weekStart,
             weekEnd = weekEnd,
-            runDays = thisWeek.distinctBy { (date) -> date }.size,
-            distance = thisWeek.sumOf { (_, distance) -> distance.toLong() },
+            runDays = thisWeek.distinctBy { it.endedAt.toSeoulDate() }.size,
+            distance = thisWeek.sumOf { it.distance.toLong() },
             streakWeeks = streak.weeks,
             hasRestPass = streak.hasRestPass,
             restedLastWeek = streak.restedLastWeek,

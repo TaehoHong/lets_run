@@ -136,9 +136,13 @@ class SecurityConfig(
 
                 authorizeHttpRequests.requestMatchers(
                     HttpMethod.GET, "/api/v1/friends/me", "/api/v1/friends/following", "/api/v1/friends/followers",
-                    "/api/v1/friends/ranking"
+                    "/api/v1/friends/ranking", "/api/v1/friends/invitations/pending"
                 ).authenticated()
-                authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/friends/lookup", "/api/v1/friends/invitations/accept").authenticated()
+                authorizeHttpRequests.requestMatchers(
+                    HttpMethod.POST, "/api/v1/friends/lookup", "/api/v1/friends/invitations",
+                    "/api/v1/friends/invitations/open", "/api/v1/friends/invitations/accept",
+                    "/api/v1/friends/invitations/dismiss"
+                ).authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.PUT, "/api/v1/friends/following", "/api/v1/friends/sharing")
                     .authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/friends/following/*").authenticated()

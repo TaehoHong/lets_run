@@ -5,9 +5,12 @@ import com.example.running.domain.follow.controller.dto.FriendProfileResponse
 import com.example.running.domain.follow.controller.dto.FriendRankingEntry
 import com.example.running.domain.follow.controller.dto.FriendRankingResponse
 import com.example.running.domain.follow.controller.dto.FriendResponse
+import com.example.running.domain.follow.controller.dto.InvitationLinkResponse
+import com.example.running.domain.follow.controller.dto.InvitationResponse
 import com.example.running.domain.follow.repository.FollowRepository
 import com.example.running.domain.follow.repository.FriendLookup
 import com.example.running.domain.follow.repository.FriendMember
+import com.example.running.domain.follow.repository.ReceivedInvitation
 import com.example.running.domain.league.service.LeagueParticipantService
 import com.example.running.domain.league.service.LeagueSessionService
 import com.example.running.domain.running.repository.RunningRecordRepository
@@ -19,7 +22,10 @@ import org.springframework.dao.DuplicateKeyException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Base64
+import java.util.HexFormat
 import java.util.Locale
 
 @Service
@@ -67,17 +73,66 @@ class FollowService(
         follow.follow(userId, lockWithOther(userId, code))
     }
 
-    /** 초대한 사람은 링크를 보내면서 동의했으므로 양쪽을 함께 등록한다. */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    fun acceptInvitation(userId: Long, code: String) {
-        val inviterId = lockWithOther(userId, code)
-        follow.follow(userId, inviterId)
-        follow.follow(inviterId, userId)
+    fun issueInvitation(userId: Long): InvitationLinkResponse {
+        requireActiveForUpdate(userId, ApiError.NOT_FOUND_USER)
+        val token = HexFormat.of().formatHex(ByteArray(16).also(random::nextBytes))
+        follow.issueLink(userId, hash(token))
+        return InvitationLinkResponse(token)
     }
 
-    /** 링크를 받은 사람은 로그인 전에도 초대한 사람의 닉네임을 볼 수 있다. */
-    fun inviter(code: String): String? =
-        code.takeIf(CODE_FORMAT::matches)?.let { follow.nickname(it.lowercase(Locale.ROOT)) }
+    /** Public previews do not register a recipient. */
+    fun inviter(token: String): String? =
+        token.takeIf(TOKEN_FORMAT::matches)?.let { follow.activeLink(hash(it))?.inviter?.nickname }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    fun openInvitation(userId: Long, token: String): InvitationResponse {
+        requireActive(userId)
+        if (!TOKEN_FORMAT.matches(token)) unavailable()
+        val digest = hash(token)
+        val link = follow.activeLink(digest) ?: unavailable()
+        lockPair(userId, link.inviter.id, ApiError.INVITATION_UNAVAILABLE)
+        val current = follow.activeLink(digest, lock = true) ?: unavailable()
+        val id = follow.openInvitation(userId, current.id) ?: unavailable()
+        return InvitationResponse(id, withAvatars(listOf(current.inviter)).single())
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun pendingInvitations(userId: Long): List<InvitationResponse> {
+        requireActive(userId)
+        val pending = follow.pendingInvitations(userId)
+        val inviters = withAvatars(pending.map { it.inviter })
+        return pending.zip(inviters) { receipt, inviter -> InvitationResponse(receipt.id, inviter) }
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    fun acceptInvitation(userId: Long, id: Long) {
+        val receipt = lockInvitation(userId, id)
+        if (receipt.status == "ACCEPTED") return
+        if (receipt.status != "PENDING") unavailable()
+        follow.follow(userId, receipt.inviter.id)
+        follow.follow(receipt.inviter.id, userId)
+        follow.finishInvitation(userId, id, "ACCEPTED")
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    fun dismissInvitation(userId: Long, id: Long) {
+        lockInvitation(userId, id)
+        follow.finishInvitation(userId, id, "DISMISSED")
+    }
+
+    private fun lockInvitation(userId: Long, id: Long): ReceivedInvitation {
+        requireActive(userId)
+        val receipt = follow.invitation(userId, id) ?: unavailable()
+        lockPair(userId, receipt.inviter.id, ApiError.INVITATION_UNAVAILABLE)
+        return follow.invitation(userId, id, lock = true) ?: unavailable()
+    }
+
+    private fun unavailable(): Nothing = throw ApiException(ApiError.INVITATION_UNAVAILABLE)
+
+    private fun hash(token: String): String = Base64.getUrlEncoder().withoutPadding().encodeToString(
+        MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.US_ASCII))
+    )
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     fun unfollow(userId: Long, targetId: Long) {
@@ -123,10 +178,15 @@ class FollowService(
     private fun lockWithOther(userId: Long, code: String): Long {
         requireActive(userId)
         val targetId = lookupOther(userId, code).member.id
-        listOf(userId, targetId).sorted().forEach { id ->
-            requireActiveForUpdate(id, if (id == userId) ApiError.NOT_FOUND_USER else ApiError.FRIEND_CODE_NOT_FOUND)
-        }
+        lockPair(userId, targetId, ApiError.FRIEND_CODE_NOT_FOUND)
         return targetId
+    }
+
+    private fun lockPair(userId: Long, targetId: Long, error: ApiError) {
+        if (userId == targetId) throw ApiException(ApiError.CANNOT_FOLLOW_SELF)
+        listOf(userId, targetId).sorted().forEach { id ->
+            requireActiveForUpdate(id, if (id == userId) ApiError.NOT_FOUND_USER else error)
+        }
     }
 
     private fun lookupOther(userId: Long, code: String): FriendLookup {
@@ -169,6 +229,7 @@ class FollowService(
     private companion object {
         const val CODE_LENGTH = 10
         const val ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
+        val TOKEN_FORMAT = Regex("[0-9a-f]{32}")
         val CODE_FORMAT = Regex("[A-Za-z0-9]{$CODE_LENGTH}")
         val random = SecureRandom()
     }

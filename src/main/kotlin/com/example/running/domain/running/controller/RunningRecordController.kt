@@ -63,7 +63,7 @@ class RunningRecordController(
         @RequestBody request: UpdateRunningRecordShoeRequest
     ): RunningRecordDetailResponse {
         return authenticateWithUser { userId ->
-            runningRecordService.updateShoe(userId, id, request.shoeId)
+            runningRecordService.updateShoe(userId, id, request.shoeId, request.onlyIfUnlinked)
                 .let { RunningRecordDetailResponse(it) }
         }
     }

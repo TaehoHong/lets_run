@@ -141,27 +141,82 @@ class FollowDatabaseTest @Autowired constructor(
     }
 
     @Test
-    fun `accepting an invitation completes both directions once however it is retried`() {
+    fun `each recipient has an independent invitation and accepting a retry never restores an unfollow`() {
         val inviter = runner("Inviter")
         val guest = runner("Guest")
         val other = runner("Other")
         val code = follow.getMe(inviter).code
-        follow.follow(inviter, follow.getMe(guest).code)
+        val token = follow.issueInvitation(inviter).token
+        assertTrue(token.matches(Regex("[a-f0-9]{32}")))
+        assertNotEquals(token, follow.issueInvitation(inviter).token)
+        assertNull(follow.inviter(code))
+        assertEquals("INVITATION_UNAVAILABLE", assertFailsWith<ApiException> { follow.openInvitation(guest, code) }.code)
+        assertEquals("INVALID_FRIEND_CODE", assertFailsWith<ApiException> { follow.follow(guest, token) }.code)
+        assertEquals("CANNOT_FOLLOW_SELF", assertFailsWith<ApiException> { follow.openInvitation(inviter, token) }.code)
+        assertEquals("Inviter", follow.inviter(token))
+        assertTrue(follow.pendingInvitations(guest).isEmpty())
 
-        race({ follow.acceptInvitation(guest, code.uppercase(Locale.ROOT)) }, { follow.acceptInvitation(guest, code) })
-        race({ follow.acceptInvitation(other, code) }, { follow.acceptInvitation(inviter, follow.getMe(other).code) })
-        assertEquals(setOf(guest, other), follow.following(inviter).map { it.id }.toSet())
-        assertEquals(setOf(guest, other), follow.followers(inviter).map { it.id }.toSet())
+        val (first, duplicate) = race({ follow.openInvitation(guest, token) }, { follow.openInvitation(guest, token) })
+        assertEquals(first, duplicate)
+        assertEquals(listOf(first), follow.pendingInvitations(guest))
+        val second = follow.openInvitation(other, token)
+        assertEquals("INVITATION_UNAVAILABLE", assertFailsWith<ApiException> { follow.acceptInvitation(other, first.id) }.code)
+        assertFailsWith<ApiException> { follow.dismissInvitation(other, first.id) }
+        assertTrue(follow.following(inviter).isEmpty())
+        follow.follow(inviter, follow.getMe(guest).code)
+        race({ follow.acceptInvitation(guest, first.id) }, { follow.acceptInvitation(guest, first.id) })
+        follow.dismissInvitation(guest, first.id)
+        assertTrue(follow.pendingInvitations(guest).isEmpty())
+        assertEquals(listOf(second), follow.pendingInvitations(other))
         assertEquals(listOf(inviter), follow.following(guest).map { it.id })
         assertEquals(listOf(inviter), follow.followers(guest).map { it.id })
+        follow.unfollow(inviter, guest)
+        follow.acceptInvitation(guest, first.id)
+        assertTrue(follow.followers(guest).isEmpty())
+        assertFailsWith<ApiException> { follow.openInvitation(guest, token) }
 
-        assertEquals("CANNOT_FOLLOW_SELF", assertFailsWith<ApiException> { follow.acceptInvitation(inviter, code) }.code)
-        assertEquals("Inviter", follow.inviter(code.uppercase(Locale.ROOT)))
-        assertNull(follow.inviter(code.dropLast(1)))
+        follow.dismissInvitation(other, second.id)
+        assertTrue(follow.pendingInvitations(other).isEmpty())
+        assertFailsWith<ApiException> { follow.acceptInvitation(other, second.id) }
+        assertEquals(second, follow.openInvitation(other, token))
+        users.withdraw(guest)
+        assertEquals(listOf(second), follow.pendingInvitations(other))
         users.withdraw(inviter)
-        assertNull(follow.inviter(code))
-        assertEquals("FRIEND_CODE_NOT_FOUND", assertFailsWith<ApiException> { follow.acceptInvitation(guest, code) }.code)
+        assertNull(follow.inviter(token))
+        assertTrue(follow.pendingInvitations(other).isEmpty())
+        assertFailsWith<ApiException> { follow.acceptInvitation(other, second.id) }
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM user_invitation WHERE invitee_id IN (?, ?)",
+            Int::class.java, guest, other))
+    }
+
+    @Test
+    fun `a failed receipt update rolls back both follow edges and leaves the invitation pending`() {
+        val owner = runner("Owner")
+        val guest = runner("Guest")
+        val receipt = follow.openInvitation(guest, follow.issueInvitation(owner).token)
+        doAnswer { throw IllegalStateException("Receipt write failed") }
+            .`when`(relationships).finishInvitation(guest, receipt.id, "ACCEPTED")
+
+        assertFailsWith<IllegalStateException> { follow.acceptInvitation(guest, receipt.id) }
         assertTrue(follow.following(guest).isEmpty())
+        assertTrue(follow.following(owner).isEmpty())
+        assertEquals(listOf(receipt), follow.pendingInvitations(guest))
+    }
+
+    @Test
+    fun `disabled and expired links no longer appear in previews pending lists or accepts`() {
+        val owner = runner("Owner")
+        val guest = runner("Guest")
+        for (change in listOf("status = 'DISABLED'", "expired_datetime = CURRENT_TIMESTAMP")) {
+            val token = follow.issueInvitation(owner).token
+            val receipt = follow.openInvitation(guest, token)
+            jdbc.update("UPDATE user_invitation SET $change WHERE inviter_id = ?", owner)
+            assertNull(follow.inviter(token))
+            assertTrue(follow.pendingInvitations(guest).isEmpty())
+            assertFailsWith<ApiException> { follow.acceptInvitation(guest, receipt.id) }
+            assertFailsWith<ApiException> { follow.openInvitation(guest, token) }
+        }
+        assertTrue(follow.followers(guest).isEmpty())
     }
 
     @Test
@@ -296,6 +351,8 @@ class FollowDatabaseTest @Autowired constructor(
         follow.follow(first, follow.getMe(second).code)
         follow.follow(second, follow.getMe(first).code)
 
+        follow.openInvitation(first, follow.issueInvitation(second).token)
+        follow.openInvitation(second, follow.issueInvitation(first).token)
         race({ users.withdraw(first) }, { users.withdraw(second) })
 
         assertEquals(0, jdbc.queryForObject(
@@ -307,6 +364,8 @@ class FollowDatabaseTest @Autowired constructor(
 
     @AfterEach
     fun cleanup() {
+        ids.forEach { jdbc.update("DELETE FROM user_invitation WHERE invitee_id = ?", it) }
+        ids.forEach { jdbc.update("DELETE FROM user_invitation WHERE inviter_id = ?", it) }
         ids.forEach { id ->
             jdbc.update("DELETE FROM user_follow WHERE follower_id = ? OR following_id = ?", id, id)
             jdbc.update("DELETE FROM user_configuration WHERE user_id = ?", id)

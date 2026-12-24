@@ -304,6 +304,33 @@ class NotificationDatabaseTest {
     }
 
     @Test
+    fun `reminder delivery rejects a changed timezone without spending a send attempt`() {
+        val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+        repository.recordCompletion(7, now.minus(48, ChronoUnit.HOURS))
+        repository.saveConfiguration(7, NotificationConfiguration(pushEnabled = true, timezone = "UTC"))
+        val id = repository.createNotification(7, NotificationType.RUNNING_REMINDER, "test", null, null, now)
+        val device = repository.bindDevice(7, UUID.randomUUID().toString(), "ExpoPushToken[test]", "IOS", repository.languageId("ko")!!)
+        insertQueueFixture(id, device, now)
+        val candidates = queue.candidates(now)
+        queue.claim(candidates, "claimed", now)
+        val jobs = queue.claimed(candidates.map { it.id }, "claimed", now)
+        assertEquals("UTC", jobs.single().configuration.timezone)
+        repository.updateTimezone(7, "Asia/Seoul")
+        assertTrue(queue.beginDelivery(jobs, "claimed", "delivery").isEmpty())
+        assertEquals(0, jdbc.queryForObject("SELECT attempt_count FROM notification_push", Int::class.java))
+        val current = queue.claimed(candidates.map { it.id }, "claimed", now)
+        assertEquals(setOf(current.single().id), queue.beginDelivery(current, "claimed", "delivery"))
+        val morning = now.plus(10, ChronoUnit.HOURS)
+        val deferred = PushOutcome(current.single().id, "delivery", "PENDING", morning, releaseAttempt = true)
+        queue.finish(listOf(deferred.copy(lease = "claimed")))
+        assertEquals(1, jdbc.queryForObject("SELECT attempt_count FROM notification_push", Int::class.java))
+        queue.finish(listOf(deferred))
+        assertEquals(0, jdbc.queryForObject("SELECT attempt_count FROM notification_push", Int::class.java))
+        assertTrue(queue.candidates(morning.minusSeconds(1)).isEmpty())
+        assertEquals(candidates, queue.candidates(morning))
+    }
+
+    @Test
     fun `queue CAS chooses one sender and an expired worker cannot overwrite its replacement`() {
         val now = Instant.now().minusSeconds(120)
         val id = repository.createNotification(7, NotificationType.RUNNING_REMINDER, "test", null, null, now)

@@ -110,5 +110,6 @@ class RunningRecordDetailResponse(
 }
 
 class UpdateRunningRecordShoeRequest(
-    val shoeId: Long
+    val shoeId: Long,
+    val onlyIfUnlinked: Boolean = false,
 )

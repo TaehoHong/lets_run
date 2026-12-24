@@ -6,6 +6,8 @@ import org.springframework.stereotype.Repository
 data class FriendProfile(val code: String, val sharing: Boolean)
 data class FriendMember(val id: Long, val nickname: String)
 data class FriendLookup(val member: FriendMember, val following: Boolean)
+data class InvitationLink(val id: Long, val inviter: FriendMember)
+data class ReceivedInvitation(val id: Long, val inviter: FriendMember, val status: String)
 data class FollowCounts(val following: Int, val followers: Int)
 
 @Repository
@@ -37,10 +39,62 @@ class FollowRepository(private val jdbc: NamedParameterJdbcTemplate) {
     ) { rs, _ -> FriendLookup(FriendMember(rs.getLong("id"), rs.getString("nickname")), rs.getBoolean("following")) }
         .singleOrNull()
 
-    fun nickname(code: String): String? = jdbc.queryForList(
-        "SELECT u.nickname FROM user u WHERE u.friend_code = :code AND $ACTIVE_USER",
-        mapOf("code" to code), String::class.java
-    ).singleOrNull()
+    fun issueLink(userId: Long, hash: String) {
+        jdbc.update(
+            "INSERT INTO user_invitation (inviter_id, token_hash, status) VALUES (:userId, :hash, 'ACTIVE')",
+            mapOf("userId" to userId, "hash" to hash)
+        )
+    }
+
+    fun activeLink(hash: String, lock: Boolean = false): InvitationLink? = jdbc.query(
+        """
+        SELECT l.id, u.id, u.nickname FROM user_invitation l JOIN user u ON u.id = l.inviter_id
+        WHERE l.token_hash = :hash AND $ACTIVE_LINK AND $ACTIVE_USER
+        ${if (lock) "FOR UPDATE" else ""}
+        """.trimIndent(), mapOf("hash" to hash)
+    ) { rs, _ -> InvitationLink(rs.getLong(1), FriendMember(rs.getLong(2), rs.getString(3))) }.singleOrNull()
+
+    /** An explicit reopen may resume a dismissed invitation, never a completed one. */
+    fun openInvitation(userId: Long, linkId: Long): Long? {
+        val params = mapOf("userId" to userId, "linkId" to linkId)
+        jdbc.update(
+            """
+            INSERT INTO user_invitation (link_id, invitee_id, status) VALUES (:linkId, :userId, 'PENDING')
+            ON DUPLICATE KEY UPDATE status = IF(status = 'DISMISSED', 'PENDING', status)
+            """.trimIndent(), params
+        )
+        return jdbc.queryForList(
+            "SELECT id FROM user_invitation WHERE link_id = :linkId AND invitee_id = :userId AND status = 'PENDING'",
+            params, Long::class.java
+        ).singleOrNull()
+    }
+
+    fun pendingInvitations(userId: Long): List<ReceivedInvitation> =
+        invitations(userId, null, false)
+
+    fun invitation(userId: Long, id: Long, lock: Boolean = false): ReceivedInvitation? =
+        invitations(userId, id, lock).singleOrNull()
+
+    private fun invitations(userId: Long, id: Long?, lock: Boolean): List<ReceivedInvitation> = jdbc.query(
+        """
+        SELECT r.id, u.id, u.nickname, r.status
+        FROM user_invitation r JOIN user_invitation l ON l.id = r.link_id
+        JOIN user u ON u.id = l.inviter_id
+        WHERE r.invitee_id = :userId AND $ACTIVE_LINK AND $ACTIVE_USER
+          AND ${if (id == null) "r.status = 'PENDING'" else "r.id = :id"}
+        ORDER BY r.created_datetime, r.id
+        ${if (lock) "FOR UPDATE" else ""}
+        """.trimIndent(), mapOf("userId" to userId, "id" to id)
+    ) { rs, _ -> ReceivedInvitation(rs.getLong(1), FriendMember(rs.getLong(2), rs.getString(3)), rs.getString(4)) }
+
+    fun finishInvitation(userId: Long, id: Long, status: String) {
+        jdbc.update(
+            """
+            UPDATE user_invitation SET status = :status
+            WHERE id = :id AND invitee_id = :userId AND status = 'PENDING'
+            """.trimIndent(), mapOf("userId" to userId, "id" to id, "status" to status)
+        )
+    }
 
     fun counts(userId: Long): FollowCounts = jdbc.query(
         """
@@ -113,6 +167,14 @@ class FollowRepository(private val jdbc: NamedParameterJdbcTemplate) {
     /** The caller holds the active user row lock in the withdrawal transaction. */
     fun deleteMember(userId: Long) {
         val params = mapOf("userId" to userId)
+        // Delete incoming and outgoing receipts before their parent links (self-referencing FK).
+        jdbc.update(
+            """
+            DELETE r FROM user_invitation r JOIN user_invitation l ON l.id = r.link_id
+            WHERE r.invitee_id = :userId OR l.inviter_id = :userId
+            """.trimIndent(), params
+        )
+        jdbc.update("DELETE FROM user_invitation WHERE inviter_id = :userId", params)
         jdbc.update(
             """
             DELETE FROM user_follow WHERE follower_id = :userId OR following_id = :userId
@@ -124,6 +186,7 @@ class FollowRepository(private val jdbc: NamedParameterJdbcTemplate) {
     }
 
     private companion object {
+        const val ACTIVE_LINK = "l.status = 'ACTIVE' AND (l.expired_datetime IS NULL OR l.expired_datetime > CURRENT_TIMESTAMP)"
         const val ACTIVE_USER = "u.is_enabled = TRUE AND u.is_deleted = FALSE"
     }
 }

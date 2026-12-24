@@ -3,7 +3,7 @@ package com.example.running.domain.follow.controller
 import org.springframework.web.util.HtmlUtils
 import java.net.URLEncoder
 
-data class Invite(val code: String, val nickname: String) {
+data class Invite(val token: String, val nickname: String) {
     override fun toString() = "Invite"
 }
 
@@ -31,7 +31,7 @@ internal class InvitePage(private val publicUrl: String, private val device: Inv
             else text("달려라 태호군에서 친구가 되어 보세요.", "「走れ！テホくん」で友だちになりましょう。")
         val intro = if (name == null) description
             else text("수락하면 달려라 태호군에서 서로 친구가 돼요.", "承認すると「走れ！テホくん」でお互いに友だちになります。")
-        val url = "$publicUrl/i" + invite?.let { "/${it.code}" }.orEmpty()
+        val url = "$publicUrl/i" + invite?.let { "/${it.token}" }.orEmpty()
         return """
             <!doctype html>
             <html lang="${if (japanese) "ja" else "ko"}">
@@ -65,7 +65,7 @@ internal class InvitePage(private val publicUrl: String, private val device: Inv
     }
 
     private fun actions(invite: Invite?): String {
-        val play = PLAY_STORE + invite?.let { "&referrer=${encode("friend_invite=${it.code}")}" }.orEmpty()
+        val play = PLAY_STORE + invite?.let { "&referrer=${encode("friend_invite=${it.token}")}" }.orEmpty()
         val store = if (device == InviteDevice.ANDROID) play else APP_STORE
         if (device == InviteDevice.OTHER) {
             val hint = invite?.let {
@@ -74,7 +74,7 @@ internal class InvitePage(private val publicUrl: String, private val device: Inv
             return """$hint<nav>${link("App Store", APP_STORE)}${link("Google Play", play)}</nav>"""
         }
         if (invite == null) return link(text("앱 설치하기", "アプリをインストール"), store, "button")
-        val path = "user/friends?invite=${invite.code}"
+        val path = "user/friends?invite=${invite.token}"
         val open = if (device == InviteDevice.IOS) "app://$path"
             else "intent://$path#Intent;scheme=app;package=$PACKAGE;S.browser_fallback_url=${encode(play)};end"
         // iPhone은 설치 정보를 앱에 넘기지 못한다.

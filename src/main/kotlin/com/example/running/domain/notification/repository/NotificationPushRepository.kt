@@ -16,7 +16,7 @@ data class PushJob(
 data class PushOutcome(
     val id: Long, val lease: String, val status: String, val next: Instant,
     val error: String? = null, val ticket: String? = null, val clearTicket: Boolean = false,
-    val ticketCreated: Instant? = null,
+    val ticketCreated: Instant? = null, val releaseAttempt: Boolean = false,
 )
 
 @Repository
@@ -78,7 +78,7 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
         return jdbc.query("""
             SELECT p.*, n.user_id, n.type, n.source_key, d.push_token, d.installation_id,
                 COALESCE(ul.code, dl.code) AS language, r.anchor_datetime,
-                c.push_enabled, c.league_push_enabled, c.reminder_push_enabled, c.notice_push_enabled,
+                c.push_enabled, c.league_push_enabled, c.reminder_push_enabled, c.notice_push_enabled, c.timezone,
                 (d.user_id = n.user_id AND d.binding_version = p.binding_version AND d.is_enabled = 1
                     AND u.is_enabled = 1 AND u.is_deleted = 0 AND n.expired_datetime > ?) AS valid_binding
             FROM notification_push p JOIN notification n ON n.id = p.notification_id
@@ -97,7 +97,7 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
             rs.getString("provider_ticket_id"), rs.getInt("attempt_count"), instant(rs, "created_datetime")!!,
             rs.getBoolean("valid_binding"), NotificationConfiguration(rs.getBoolean("push_enabled"),
                 rs.getBoolean("league_push_enabled"), rs.getBoolean("reminder_push_enabled"),
-                rs.getBoolean("notice_push_enabled")), instant(rs, "anchor_datetime"), instant(rs, "ticket_created_datetime"),
+                rs.getBoolean("notice_push_enabled"), rs.getString("timezone")), instant(rs, "anchor_datetime"), instant(rs, "ticket_created_datetime"),
             rs.getString("installation_id")) },
             *(listOf(utc(now)) + ids + listOf(lease, utc(now))).toTypedArray<Any?>())
     }
@@ -106,7 +106,7 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
         if (jobs.isEmpty()) return emptySet()
         require(jobs.size <= 100)
         val rows = jobs.joinToString(" UNION ALL ") {
-            "SELECT ? AS id, ? AS attempt_count, ? AS push_token, ? AS anchor_datetime, ? AS ticket_id"
+            "SELECT ? AS id, ? AS attempt_count, ? AS push_token, ? AS anchor_datetime, ? AS ticket_id, ? AS timezone"
         }
         jdbc.update("""
             UPDATE notification_push p
@@ -126,8 +126,9 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
                     AND d.is_enabled = 1 AND BINARY d.push_token = BINARY prepared.push_token
                     AND u.is_enabled = 1 AND u.is_deleted = 0 AND n.expired_datetime > UTC_TIMESTAMP()
                     AND $pushAllowed
-                    AND (n.type <> 'RUNNING_REMINDER' OR r.anchor_datetime = prepared.anchor_datetime)))
-        """.trimIndent(), *(jobs.flatMap { listOf(it.id, it.attemptCount, it.token, it.anchor?.let(::utc), it.ticketId) } +
+                    AND (n.type <> 'RUNNING_REMINDER' OR (r.anchor_datetime = prepared.anchor_datetime
+                        AND BINARY c.timezone <=> BINARY prepared.timezone))))
+        """.trimIndent(), *(jobs.flatMap { listOf(it.id, it.attemptCount, it.token, it.anchor?.let(::utc), it.ticketId, it.configuration.timezone) } +
             listOf(deliveryLease, lease)).toTypedArray<Any?>())
         // The new token identifies only rows that passed this gate, even when other rows lost their lease.
         return jdbc.query("""
@@ -141,7 +142,7 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
         if (outcomes.isEmpty()) return
         require(outcomes.size <= 100)
         val rows = outcomes.joinToString(" UNION ALL ") {
-            "SELECT ? AS id, ? AS lease_token, ? AS status, ? AS next_attempt, ? AS error_code, ? AS ticket_id, ? AS clear_ticket, ? AS ticket_created"
+            "SELECT ? AS id, ? AS lease_token, ? AS status, ? AS next_attempt, ? AS error_code, ? AS ticket_id, ? AS clear_ticket, ? AS ticket_created, ? AS release_attempt"
         }
         // Only an owned result row can join a device for invalidation. Both updates are one atomic statement.
         jdbc.update("""
@@ -149,6 +150,7 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
             LEFT JOIN user_device d ON d.id = p.user_device_id AND d.binding_version = p.binding_version
                 AND outcome.status = 'FAILED' AND outcome.error_code = 'DeviceNotRegistered'
             SET p.status = outcome.status, p.next_attempt_datetime = outcome.next_attempt,
+                p.attempt_count = p.attempt_count - outcome.release_attempt,
                 p.error_code = outcome.error_code, p.provider_ticket_id = CASE WHEN outcome.clear_ticket = 1 THEN NULL
                     ELSE COALESCE(outcome.ticket_id, p.provider_ticket_id) END,
                 p.ticket_created_datetime = CASE WHEN outcome.clear_ticket = 1 THEN NULL
@@ -158,7 +160,7 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
             WHERE p.status = 'SENDING' AND p.lease_token = outcome.lease_token
                 AND p.locked_until_datetime > UTC_TIMESTAMP()
         """.trimIndent(), *outcomes.flatMap {
-            listOf(it.id, it.lease, it.status, utc(it.next), it.error, it.ticket, it.clearTicket, it.ticketCreated?.let(::utc))
+            listOf(it.id, it.lease, it.status, utc(it.next), it.error, it.ticket, it.clearTicket, it.ticketCreated?.let(::utc), it.releaseAttempt)
         }.toTypedArray<Any?>())
     }
 

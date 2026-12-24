@@ -7,9 +7,7 @@ import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.stereotype.Repository
 
-interface ShoeRepository: JpaRepository<Shoe, Long>, QShoeRepository {
-    fun findFirstByUserIdAndIsMainTrueAndIsEnabledTrueAndIsDeletedFalseOrderByIdDesc(userId: Long): Shoe?
-}
+interface ShoeRepository: JpaRepository<Shoe, Long>, QShoeRepository
 
 
 interface QShoeRepository {
