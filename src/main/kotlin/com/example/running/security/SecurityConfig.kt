@@ -114,6 +114,15 @@ class SecurityConfig(
                 authorizeHttpRequests.requestMatchers("/api/v1/notifications", "/api/v1/notifications/**").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/admin/notices", "/api/v1/admin/notices/*/publish").hasRole("ADMIN")
 
+                // Weekly goal
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/weekly-goal").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.PUT, "/api/v1/weekly-goal").authenticated()
+
+                // Achievement
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/achievements/me", "/api/v1/titles/me").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/achievements/check").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.PUT, "/api/v1/titles/main").authenticated()
+
                 // League
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/league/current").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/league/profile").authenticated()
@@ -129,10 +138,13 @@ class SecurityConfig(
                     HttpMethod.GET, "/api/v1/friends/me", "/api/v1/friends/following", "/api/v1/friends/followers",
                     "/api/v1/friends/ranking"
                 ).authenticated()
-                authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/friends/lookup").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/friends/lookup", "/api/v1/friends/invitations/accept").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.PUT, "/api/v1/friends/following", "/api/v1/friends/sharing")
                     .authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.DELETE, "/api/v1/friends/following/*").authenticated()
+
+                // Install and invitation pages
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/i", "/i/*").permitAll()
 
                 authorizeHttpRequests.anyRequest().denyAll()
             }

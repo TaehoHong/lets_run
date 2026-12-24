@@ -28,6 +28,18 @@ class NotificationServiceTest {
     }
 
     @Test
+    fun `a reminder due at night only moves to the morning`() {
+        val night = Instant.parse("2026-10-12T15:00:00Z")
+        val state = first.copy(next = night, timezone = "Asia/Seoul")
+        val morning = Instant.parse("2026-10-13T00:00:00Z")
+        `when`(repository.advanceReminder(state, morning)).thenReturn(true)
+        assertFalse(service.generateReminder(state, night))
+        verify(repository).advanceReminder(state, morning)
+        verifyNoMoreInteractions(repository)
+        verifyNoInteractions(events)
+    }
+
+    @Test
     fun `storing a reminder publishes its ID without reading push settings`() {
         `when`(repository.advanceReminder(first, second)).thenReturn(true)
         `when`(repository.isActive(7)).thenReturn(true)

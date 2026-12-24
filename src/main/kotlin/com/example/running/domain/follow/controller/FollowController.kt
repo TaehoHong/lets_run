@@ -36,6 +36,11 @@ class FollowController(private val service: FollowService) {
         authenticateWithUser { service.follow(it, code(request)) }
     }
 
+    @PostMapping("/invitations/accept")
+    fun acceptInvitation(@RequestBody request: FriendCodeRequest) {
+        authenticateWithUser { service.acceptInvitation(it, code(request)) }
+    }
+
     @DeleteMapping("/following/{targetId}")
     fun unfollow(@PathVariable targetId: Long) {
         authenticateWithUser {

@@ -112,7 +112,8 @@ class NotificationDatabaseTest {
         repository.saveConfiguration(7, NotificationConfiguration(pushEnabled = true, timezone = "Asia/Seoul"))
         repository.bindDevice(7, UUID.randomUUID().toString(), "ExpoPushToken[enabled]", "IOS", repository.languageId("ko")!!)
         repository.bindDevice(9, UUID.randomUUID().toString(), "ExpoPushToken[opt-out]", "IOS", repository.languageId("ko")!!)
-        val now = Instant.now()
+        // The most recent noon in Seoul keeps the reminder outside quiet hours whenever the test runs.
+        val now = Instant.now().minus(3, ChronoUnit.HOURS).truncatedTo(ChronoUnit.DAYS).plus(3, ChronoUnit.HOURS)
         repository.recordCompletion(7, now.minus(49, ChronoUnit.HOURS))
         val reminder = repository.dueReminders(now).single()
         val tasks = mutableListOf<Runnable>()
@@ -257,6 +258,24 @@ class NotificationDatabaseTest {
         jdbc.update("INSERT INTO running_record (user_id, end_datetime, is_end, is_statistic_included) VALUES (7, ?, 1, 1)", NotificationRepository.utc(latest))
         repository.recordCompletion(7, anchor)
         assertEquals(latest, repository.reminderAnchor(7))
+    }
+
+    @Test
+    fun `a night reminder waits in the queue until morning and then keeps both rounds`() {
+        repository.saveConfiguration(7, NotificationConfiguration(timezone = "Asia/Seoul"))
+        val run = Instant.parse("2026-10-10T15:00:00Z")
+        repository.recordCompletion(7, run)
+        val service = NotificationService(repository) { }
+        val night = run.plusSeconds(48 * 3600)
+        val morning = Instant.parse("2026-10-13T00:00:00Z")
+        assertFalse(service.generateReminder(repository.dueReminders(night).single(), night))
+        assertTrue(repository.dueReminders(morning.minusSeconds(1)).isEmpty())
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM notification", Int::class.java))
+
+        assertTrue(service.generateReminder(repository.dueReminders(morning).single(), morning))
+        assertEquals(run.plusSeconds(72 * 3600), repository.dueReminders(run.plusSeconds(72 * 3600)).single().next)
+        assertEquals("RUNNING_REMINDER:${run.epochSecond}:48",
+            jdbc.queryForObject("SELECT source_key FROM notification", String::class.java))
     }
 
     @Test

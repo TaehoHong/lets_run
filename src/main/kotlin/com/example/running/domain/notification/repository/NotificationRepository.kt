@@ -34,7 +34,7 @@ data class NotificationConfigurationPatch(
     val timezone: String? = null,
 )
 
-data class ReminderState(val userId: Long, val anchor: Instant, val next: Instant)
+data class ReminderState(val userId: Long, val anchor: Instant, val next: Instant, val timezone: String? = null)
 data class DeviceBinding(val id: Long, val version: Long)
 data class InboxNotification(
     val id: Long, val type: NotificationType, val title: String, val body: String,
@@ -118,10 +118,12 @@ class NotificationRepository(private val jdbc: JdbcTemplate) {
     }
 
     fun dueReminders(now: Instant): List<ReminderState> = jdbc.query("""
-        SELECT user_id, anchor_datetime, next_reminder_datetime FROM user_running_reminder_state
-        WHERE next_reminder_datetime <= ? ORDER BY next_reminder_datetime, user_id LIMIT 100
+        SELECT r.user_id, r.anchor_datetime, r.next_reminder_datetime, c.timezone
+        FROM user_running_reminder_state r
+        LEFT JOIN user_notification_configuration c ON c.user_id = r.user_id
+        WHERE r.next_reminder_datetime <= ? ORDER BY r.next_reminder_datetime, r.user_id LIMIT 100
     """.trimIndent(), { rs, _ -> ReminderState(rs.getLong(1), instant(rs, "anchor_datetime")!!,
-        instant(rs, "next_reminder_datetime")!!) }, utc(now))
+        instant(rs, "next_reminder_datetime")!!, rs.getString("timezone")) }, utc(now))
 
     fun advanceReminder(state: ReminderState, next: Instant?): Boolean = jdbc.update("""
         UPDATE user_running_reminder_state SET next_reminder_datetime = ?

@@ -2,6 +2,10 @@
 
 공통 원칙은 [작업공간 계약](../AGENTS.md), 탐색은 [백엔드 코드 가이드](docs/07-codebase-guide.md)를 따른다. 작업 폴더는 `running/`이다.
 
+## 브랜치 규칙
+
+작업은 `main` 또는 별도 브랜치·워크트리에서 하고 완료하면 `main`에 병합한다. 개발 배포는 `main`을 병합한 `develop`, 운영 배포는 `main`에서 만든 `release/<버전>`에서만 한다. 배포한 `release/*`는 브랜치와 그 작업 폴더의 파일을 절대 바꾸지 않는다. 쓰기 전에 `git branch --show-current`로 확인한다. 상세 순서는 [배포와 운영](../docs/03-deployment-rules.md#브랜치와-배포-규칙)이 소유한다.
+
 ## 코드 구조와 관례
 
 - Kotlin/Spring Boot, Gradle Kotlin DSL과 JDK 설정은 [running/build.gradle.kts](build.gradle.kts)이 소유한다.

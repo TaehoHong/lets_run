@@ -12,9 +12,14 @@ import org.springframework.stereotype.Repository
 @Repository
 interface UserConfigurationRepository : JpaRepository<UserConfiguration, Long> {
 
+    /**
+     * Locks an existing row exclusively at once. INSERT IGNORE alone takes a shared lock first, and two
+     * requests upgrading it with [findByUserIdForUpdate] deadlock.
+     */
     @Modifying
-    @Query(value = "INSERT IGNORE INTO user_configuration (user_id) VALUES (:userId)", nativeQuery = true)
-    fun insertIgnore(@Param("userId") userId: Long)
+    @Query(value = "INSERT IGNORE INTO user_configuration (user_id) VALUES (:userId) ON DUPLICATE KEY UPDATE user_id = user_id",
+        nativeQuery = true)
+    fun insertOrLock(@Param("userId") userId: Long)
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select configuration from UserConfiguration configuration where configuration.userId = :userId")

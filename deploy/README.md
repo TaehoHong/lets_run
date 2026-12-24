@@ -1,8 +1,10 @@
 # 백엔드 수동 배포
 
+브랜치와 배포 순서는 [배포와 운영](../../docs/03-deployment-rules.md#브랜치와-배포-규칙)을 따른다.
+
 ## develop 전용 배포
 
-운영은 기존 `main`에서만 수동 배포한다. 개발은 [backend-develop.yml](../.github/workflows/backend-develop.yml)을 기본 브랜치와 `develop`에 등록한 다음 **Run workflow → develop**을 사용한다. `./deploy/deploy-dev.sh`도 동일한 워크플로를 호출한다. 이 스크립트가 로컬 파일을 전송하지 않는다.
+`main`을 `develop`에 병합하고 푸시한 뒤 배포한다. 개발은 [backend-develop.yml](../.github/workflows/backend-develop.yml)을 기본 브랜치와 `develop`에 등록한 다음 **Run workflow → develop**을 사용한다. `./deploy/deploy-dev.sh`도 동일한 워크플로를 호출한다. 이 스크립트가 로컬 파일을 전송하지 않는다.
 
 1. GitHub Environment `develop`은 `develop` 브랜치만 허용한다. `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER`, `DEPLOY_KNOWN_HOSTS`와 `DEVELOP_DEPLOY_KEY`를 환경 시크릿에 등록한다. 호스트 키는 `runtaeho-develop` 별칭으로 고정한다. 전용 계정의 공개 키는 `restrict,command="/usr/local/sbin/runtaeho-develop-ssh"`로 [허용 명령](develop-ssh-command.sh)을 강제한다.
 2. 호스트 관리자가 `/home/taeho/app-dev`에 Dockerfile, [개발 전환 스크립트](blue-green-deploy-develop.sh)를 `blue-green-deploy.sh`라는 이름으로 설치한다. `network` 파일에는 Docker 네트워크 이름 한 줄을 둔다. `worker/`는 컨테이너가 읽을 수 있어야 한다. 스크립트와 모든 상위 경로는 업로드 계정이 교체할 수 없게 보호한다. 해당 사용자는 고정된 스크립트의 실행 권한만 가지고 Docker 소켓, 운영 파일, 임의 관리자 명령 권한을 갖지 않는다.
@@ -31,12 +33,13 @@ docker run --rm --network none --mount "type=bind,src=$PWD/deploy/nginx,dst=/fix
 
 현재 서비스의 프로파일 전환은 별도 작업이다. 이 버전의 JAR를 운영에 적용하기 전에 기존 서버 전환 스크립트와 환경 파일이 `production` 하나만 주입하는지 확인한다. 기존 `dev,mcp-local`과 새 JAR를 조합하면 기동이 차단된다. 기존 MCP 활성화 속성과 운영 인증 파일을 유지한다.
 
+[Actions](https://github.com/TaehoHong/lets_run/actions/workflows/backend.yml)에서 **Run workflow → `release/<버전>`** 을 선택한다. **Run workflow를 누르면 운영 배포가 시작된다.** `main`과 다른 이름의 브랜치에서는 실행되지 않는다. Gradle 빌드와 테스트가 성공하면 JAR을 전송한다. push만으로는 실행되지 않는다.
 
-[Actions](https://github.com/TaehoHong/lets_run/actions/workflows/backend.yml)에서 **Run workflow → main**을 선택한다. **Run workflow를 누르면 운영 배포가 시작된다.** Gradle 빌드와 테스트가 성공하면 JAR을 전송한다. push만으로는 실행되지 않는다.
+선택한 브랜치에 들어 있는 워크플로가 실행된다. `release/2.1.0`까지는 `main`만 허용하는 이전 워크플로라서 그 브랜치를 선택해 되돌릴 수 없다. 필요하면 서버의 이전 JAR로 복구한다.
 
 ## production 환경 설정
 
-Settings → Environments → production에서 main만 허용한다. 환경 변수 DEPLOY_HOST, DEPLOY_PORT, DEPLOY_USER, DEPLOY_KNOWN_HOSTS에 서버 주소, 포트, 계정, 검증한 SSH 호스트 키를 등록한다.
+Settings → Environments → production의 허용 브랜치에 `release/*`만 등록한다. 환경 변수 DEPLOY_HOST, DEPLOY_PORT, DEPLOY_USER, DEPLOY_KNOWN_HOSTS에 서버 주소, 포트, 계정, 검증한 SSH 호스트 키를 등록한다.
 
 아래 값은 Environment secrets에 등록한다. 파일은 인코딩하지 않고 원문을 사용한다.
 
@@ -51,7 +54,7 @@ Settings → Environments → production에서 main만 허용한다. 환경 변�
 
 SSH 계정에 기존 배포 스크립트를 sudo로 실행할 권한이 있어야 한다. SSH 로그인과 sudo 암호가 같고 터미널 없이 sudo -S 인증이 가능한 서버를 전제로 한다. Actions는 DEPLOY_PASSWORD를 SSH 표준 입력으로 전달한다. 별도 sudo 시크릿이나 NOPASSWD 설정은 필요하지 않다.
 
-배포 스크립트 전체가 root로 실행된다. 서버에서 스크립트와 상위 디렉터리를 수정할 수 있는 계정, GitHub main 및 production 환경에 접근할 수 있는 계정을 제한한다.
+배포 스크립트 전체가 root로 실행된다. 서버에서 스크립트와 상위 디렉터리를 수정할 수 있는 계정, GitHub의 `release/*`와 production 환경에 접근할 수 있는 계정을 제한한다.
 
 ## 실행 범위
 
