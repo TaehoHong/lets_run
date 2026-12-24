@@ -24,7 +24,11 @@ noArg {
 
 
 group = "com.example"
-version = "1.0.0"
+version = "1.1.0"
+
+tasks.bootJar {
+    archiveFileName.set("app.jar")
+}
 
 java {
     toolchain {

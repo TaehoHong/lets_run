@@ -37,14 +37,25 @@ mark() {
     mv "$active_file.next" "$active_file"
 }
 probe() {
+    local flags=(-fsS)
+    if [[ ${3:-} == status ]]; then flags=(-sS -w ':%{http_code}'); fi
     if [[ "$1" == public ]]; then
-        curl -fsS --max-time 5 --resolve dev-api-run-taeho.com:12653:127.0.0.1 "https://dev-api-run-taeho.com:12653/$2"
+        curl "${flags[@]}" --max-time 5 --resolve dev-api-run-taeho.com:12653:127.0.0.1 "https://dev-api-run-taeho.com:12653/$2"
     else
-        curl -fsS --max-time 5 "http://127.0.0.1:$1/$2"
+        curl "${flags[@]}" --max-time 5 "http://127.0.0.1:$1/$2"
     fi
 }
 healthy() {
     [[ "$(probe "$1" healthy-check)" == running-backend-develop && "$(probe "$1" active-type)" == "$2" ]]
+}
+# The first develop image reports 503 after any migration beyond V1.17.
+# Only that image may use the old route check. The candidate must always pass full health.
+old_route() {
+    healthy "$1" "$active" && return 0
+    [[ "$active" == blue &&
+       "$(docker inspect -f '{{.Config.Image}}' running_back_dev_blue)" == running-back-dev:9f619e26e770f5659c549ccf7f62dacbded0fab5 &&
+       "$(probe "$1" active-type)" == blue &&
+       "$(probe "$1" healthy-check status)" == unavailable:503 ]]
 }
 active= next=blue port=$blue
 if [[ -L "$link" ]]; then
@@ -56,7 +67,7 @@ if [[ -L "$link" ]]; then
     esac
     grep -Fq "proxy_pass http://127.0.0.1:$old_port;" "$NGINX_CONF"
     if grep -Fq "proxy_pass http://127.0.0.1:$port;" "$NGINX_CONF"; then exit 1; fi
-    healthy public "$active" && healthy "$old_port" "$active" || exit 1
+    old_route public && old_route "$old_port" || exit 1
 else
     [[ ! -e "$link" && ! -e "$active_file" ]]
 fi
@@ -89,14 +100,14 @@ rollback() {
     if [[ -z "$active" ]]; then unlink "$link"; fi
     if [[ "$1" == reload ]]; then
         if ! nginx -t || ! systemctl reload nginx; then
-            if [[ -z "$active" ]] || ! healthy public "$active"; then
+            if [[ -z "$active" ]] || ! old_route public; then
                 echo 'Uncertain routing. Both containers retained, workers paused.' >&2
                 exit 1
             fi
         fi
     fi
     if [[ -n "$active" ]]; then
-        healthy public "$active" || exit 1
+        old_route public || exit 1
         mark "$active"
     else
         unlink "$active_file"
@@ -118,5 +129,5 @@ if [[ -n "$active" ]]; then
     [[ "$status" == 0 || "$status" == 143 ]] || { echo 'Check worker shutdown before resuming' >&2; exit 1; }
 fi
 mark "$next"
-mv "$stage/app.jar" running-1.0.0.jar
+mv "$stage/app.jar" app.jar
 echo "develop $next $1"

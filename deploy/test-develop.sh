@@ -21,11 +21,16 @@ case "$(basename "$0")" in
     docker)
         case "$1" in
             run) echo "$*" | grep -q 'SPRING_PROFILES_ACTIVE=develop' ;;
-            inspect) echo 0 ;;
+            inspect)
+                if [[ "$*" == *Config.Image* ]]; then echo "${BLUE_IMAGE:-unknown}"; else echo 0; fi ;;
         esac ;;
     curl)
         [[ ${UNHEALTHY:-0} == 0 || "$*" == *:12653/* ]] || exit 1
-        if [[ "$*" == */healthy-check ]]; then echo running-backend-develop
+        if [[ ${OLD_503:-0} == 1 && "$*" == */healthy-check &&
+              ( "$*" == *:12652/* || ( "$*" == *:12653/* && $(cat "$root/live") == blue ) ) ]]; then
+            [[ "$*" == *http_code* ]] || exit 22
+            echo unavailable:503
+        elif [[ "$*" == */healthy-check ]]; then echo running-backend-develop
         elif [[ "$*" == *:12652/* ]]; then echo blue
         elif [[ "$*" == *:12654/* ]]; then echo green
         else cat "$root/live"; fi ;;
@@ -75,5 +80,12 @@ deploy
 [[ $(cat "$root/live") == blue && $(cat "$root/app-dev/worker/active") == blue ]]
 RELOAD_FAIL=1 reject deploy
 [[ $(cat "$root/live") == blue && $(cat "$root/app-dev/worker/active") == blue ]]
+OLD_503=1 reject deploy
+export BLUE_IMAGE=running-back-dev:9f619e26e770f5659c549ccf7f62dacbded0fab5
+OLD_503=1 INVALID=1 reject deploy
+[[ $(cat "$root/live") == blue && $(cat "$root/app-dev/worker/active") == blue ]]
+OLD_503=1 deploy
+[[ $(cat "$root/live") == green && $(cat "$root/app-dev/worker/active") == green ]]
+[[ $(cat "$root/app-dev/app.jar") == example ]]
 if grep -Eq '1264[234]|running_back_(blue|green)|/home/taeho/app/' "$root/log"; then exit 1; fi
 echo "develop deployment checks passed"

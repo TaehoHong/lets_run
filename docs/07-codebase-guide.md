@@ -172,6 +172,7 @@ Garmin Push URL의 인증 호환과 프록시 로그 경계는 [Nginx 설정](..
 | 집계·재화 예제 | `./gradlew test --tests "*RunningStatisticsTest" --tests "*UserPointHistoryServicePaginationTest"` | 각 클래스의 조건 |
 | DB·HTTP 경계 | [DB 테스트 구성](../src/test/kotlin/com/example/running/domain/running/service/RunningAcceptanceDatabaseTest.kt) / [HTTP 테스트 구성](../src/test/kotlin/com/example/running/domain/running/controller/CompletedRunningHttpTest.kt) | 접속·설정·소유 데이터 조건을 해당 테스트에서 확인 |
 | 컴파일·패키징 | `./gradlew compileKotlin compileTestKotlin`; `./gradlew bootJar` | Gradle/KSP·JDK 설정; compileTestKotlin은 테스트 소스 컴파일이며 테스트를 실행하지 않음 |
+| 배포 전 검증 | `bash deploy/test-develop.sh` · `bash deploy/test-production.sh` · `./gradlew clean build -PdevelopJar` · `python3 deploy/check-develop-jar.py build/libs/app.jar` | 임시 디렉터리에서 두 색상·실패 복구 검증. 개발 JAR의 자격증명 제외와 SQL 해시 확인 |
 | 배포 | [GitHub 수동 배포](../deploy/README.md) · [서버 스크립트 참고본](../deploy/blue-green-deploy.sh) | 서버·컨테이너·Nginx 실행 범위 |
 
 Nginx 인증 전달·대용량 body·비밀 로그 회귀는 설치된 Nginx가 있는 환경에서
@@ -199,5 +200,5 @@ localhost의 격리 프록시와 가상 upstream을 사용하며 운영 설정·
 
 | Source | 소유 주제 | 적용 범위 | 근거 |
 | --- | --- | --- | --- |
-| [실행 환경 검사](../src/main/kotlin/com/example/running/config/DeploymentEnvironment.kt) / [예약 작업](../src/main/kotlin/com/example/running/config/DevelopSchedulerGate.kt) | develop·production 단일 프로파일, DB·Garmin 대상과 개발 작업자 색상 | 백엔드 | [배포 안내](../deploy/README.md) |
+| [실행 환경 검사](../src/main/kotlin/com/example/running/config/DeploymentEnvironment.kt) / [예약 작업](../src/main/kotlin/com/example/running/config/DevelopSchedulerGate.kt) | develop·production 단일 프로파일, DB·Garmin 대상, [기동에 필요한 이력](../src/main/kotlin/com/example/running/common/HealthyCheckController.kt)과 개발 작업자 색상 | 백엔드 | [배포 안내](../deploy/README.md) |
 | [Dockerfile](../Dockerfile) | 컨테이너 실행 설정 | 백엔드 | JAR·profile |

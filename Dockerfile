@@ -2,7 +2,7 @@ FROM eclipse-temurin:17-jre
 
 WORKDIR /app
 
-ARG JAR_FILE=build/libs/running-1.0.0.jar
+ARG JAR_FILE=build/libs/app.jar
 
 ENV SERVER_PORT=8080
 

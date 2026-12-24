@@ -2,6 +2,14 @@
 
 브랜치와 배포 순서는 [배포와 운영](../../docs/03-deployment-rules.md#브랜치와-배포-규칙)을 따른다.
 
+## 배포 전 DB 확인
+
+1.1.0부터 두 프로파일 모두 Flyway 자동 적용과 Hibernate DDL을 끈다. 운영은 `running`, 개발은 `running_dev`를 각자의 계정으로 사용한다. DB를 먼저 백업하고 각 환경별로 승인된 변경만 적용한다. 1.1.0에는 [주간 목표](../src/main/resources/db/migration/V1.18.0__add_weekly_goal.sql)와 [업적·칭호](../src/main/resources/db/migration/V1.19.0__seed_achievements.sql)가 필요하다. V1.19 적용 전 기존 분류·업적·칭호와의 중복을 확인한다. 운영 데이터가 있는 DB에서 실패한 DDL을 그대로 재실행하지 않는다.
+
+[기동 및 상태 검사](../src/main/kotlin/com/example/running/common/HealthyCheckController.kt)는 실제 스키마·계정과 JAR에 든 모든 버전의 성공 이력을 확인한다. 하나라도 빠졌거나 실패 이력이 있으면 기동을 거부한다. 구버전과 호환되는 후속 이행을 위해 추가 성공 이력은 허용한다. 전환 전 Flyway validate로 체크섬을 별도 검증한다.
+
+기존 개발 Blue `9f619e2`는 V1.17.0만 정상으로 보므로 개발 DB 변경 직후 503을 반환한다. DB를 변경할 때 다음 배포를 함께 준비한다. 해당 이미지에서만 기존 경로의 색상과 503 본문을 함께 확인해 교체할 수 있다. 새 컨테이너는 항상 정상 판정을 받아야 한다. 전환 실패로 기존 경로를 복원해도 이 버전의 503은 유지될 수 있다.
+
 ## develop 전용 배포
 
 `main`을 `develop`에 병합하고 푸시한 뒤 배포한다. 개발은 [backend-develop.yml](../.github/workflows/backend-develop.yml)을 기본 브랜치와 `develop`에 등록한 다음 **Run workflow → develop**을 사용한다. `./deploy/deploy-dev.sh`도 동일한 워크플로를 호출한다. 이 스크립트가 로컬 파일을 전송하지 않는다.
@@ -10,12 +18,12 @@
 2. 호스트 관리자가 `/home/taeho/app-dev`에 Dockerfile, [개발 전환 스크립트](blue-green-deploy-develop.sh)를 `blue-green-deploy.sh`라는 이름으로 설치한다. `network` 파일에는 Docker 네트워크 이름 한 줄을 둔다. `worker/`는 컨테이너가 읽을 수 있어야 한다. 스크립트와 모든 상위 경로는 업로드 계정이 교체할 수 없게 보호한다. 해당 사용자는 고정된 스크립트의 실행 권한만 가지고 Docker 소켓, 운영 파일, 임의 관리자 명령 권한을 갖지 않는다.
 3. [환경 변수 예시](../.env.develop.example)로 전용 `.env.develop`을 만들고 권한을 0600으로 제한한다. 개발 DB 사용자 `running_develop`은 `running_dev`에서만 일반 데이터 접근을 허용한다. 승인된 이행을 먼저 완료한다. 일반 기동에서는 Flyway와 Hibernate 자동 변경을 끈다. 운영 JWT 및 Garmin 키를 복제하지 않는다.
 4. [개발 사이트](nginx/runtaeho-develop.conf.example)를 `/etc/nginx/sites-available/runtaeho-develop`에 보호한다. [접근 목록](nginx/runtaeho-develop-access.conf.example)은 `/etc/nginx/snippets/runtaeho-develop-access.conf`로 설치하고 승인된 테스트 주소만 추가한다. 기본은 localhost 전용이다. 외부는 12653 HTTPS, 내부는 12652·12654다. 개발 Garmin은 비활성화한다. 인증된 연결 상태 조회를 제외한 Garmin 경로는 프록시에서 차단한다.
-5. `./gradlew clean build -PdevelopJar` 후 `python3 deploy/check-develop-jar.py build/libs/running-1.0.0.jar`로 운영 인증 자료 제외와 [V1.17 원본 목록](develop-migrations.sha256)을 검사한다. 새 이력은 적용 대상과 승인 범위를 대조한 뒤에만 목록을 변경한다. Actions가 JAR를 SSH 표준 입력으로 전달한다. 스크립트는 해시 검증 후 전용 이미지로 빌드한다.
+5. `./gradlew clean build -PdevelopJar` 후 `python3 deploy/check-develop-jar.py build/libs/app.jar`로 운영 인증 자료 제외와 [검토한 SQL 해시 목록](develop-migrations.sha256)을 검사한다. 새 이력은 적용 대상과 승인 범위를 대조한 뒤에만 목록을 변경한다. Actions가 JAR를 SSH 표준 입력으로 전달한다. 스크립트는 해시 검증 후 전용 이미지로 빌드한다.
 6. 최초 Blue 검증 뒤에만 `sites-enabled/default` 링크를 연결한다. 현재 운영 `dev-runtaeho` 링크를 유지한다. 같은 Nginx의 운영 설정 변경·인증서 갱신과 설정 전환 구간이 겹치지 않게 한다. 전환 중 작업자를 일시정지하고 기존 컨테이너 종료 후 새 색상만 활성화한다. reload 결과가 불명확하거나 이전 작업자가 강제 종료되면 두 경로와 큐 상태를 확인하기 전까지 재개하지 않는다.
 
 `DEVELOP_PUSH_TARGETS`에는 별도로 확인한 개발 계정·설치·Expo 토큰 조합만 등록한다. 등록 또는 토큰 교체 뒤 해당 목록을 다시 적용해야 실발송된다. 운영 기기의 등록을 개발로 복제하지 않는다. 개발 파일에는 `GARMIN_ENABLED=false`만 설정하고 Garmin 자격증명과 웹훅 설정은 넣지 않는다. 운영 Garmin은 기존 주소와 키를 유지한다.
 
-`bash deploy/test-develop.sh`는 임시 파일과 명령 대역을 쓴다. 다음 프록시 검증은 인터넷과 운영 서버에 접속하지 않는다.
+`bash deploy/test-develop.sh`와 `bash deploy/test-production.sh`는 임시 파일과 명령 대역을 쓴다. 다음 프록시 검증은 인터넷과 운영 서버에 접속하지 않는다.
 
 ```sh
 docker run --rm --network none --mount "type=bind,src=$PWD/deploy/nginx,dst=/fixtures,readonly" --entrypoint sh nginx:alpine /fixtures/test-develop.sh
@@ -31,11 +39,11 @@ docker run --rm --network none --mount "type=bind,src=$PWD/deploy/nginx,dst=/fix
 
 ## GitHub에서 운영 배포
 
-현재 서비스의 프로파일 전환은 별도 작업이다. 이 버전의 JAR를 운영에 적용하기 전에 기존 서버 전환 스크립트와 환경 파일이 `production` 하나만 주입하는지 확인한다. 기존 `dev,mcp-local`과 새 JAR를 조합하면 기동이 차단된다. 기존 MCP 활성화 속성과 운영 인증 파일을 유지한다.
+[운영 전환 스크립트](blue-green-deploy.sh)를 서버에 `/home/taeho/app/blue-green-deploy-production.sh`로 설치한다. 새 컨테이너에만 `--env-file` 뒤에서 `SPRING_PROFILES_ACTIVE=production`을 지정한다. 기존 MCP 설정과 운영 인증 파일을 유지한다. 1.0.0의 기존 스크립트와 환경 파일은 복구용으로 보존한다.
 
 [Actions](https://github.com/TaehoHong/lets_run/actions/workflows/backend.yml)에서 **Run workflow → `release/<버전>`** 을 선택한다. **Run workflow를 누르면 운영 배포가 시작된다.** `main`과 다른 이름의 브랜치에서는 실행되지 않는다. Gradle 빌드와 테스트가 성공하면 JAR을 전송한다. push만으로는 실행되지 않는다.
 
-선택한 브랜치에 들어 있는 워크플로가 실행된다. `release/2.1.0`까지는 `main`만 허용하는 이전 워크플로라서 그 브랜치를 선택해 되돌릴 수 없다. 필요하면 서버의 이전 JAR로 복구한다.
+선택한 브랜치에 들어 있는 워크플로가 실행된다. 브랜치 버전은 Gradle 버전과 일치해야 한다. 기존 운영 커밋을 보관한 `release/1.0.0`은 `main`만 허용하는 이전 워크플로라서 그 브랜치를 선택해 되돌릴 수 없다. 필요하면 서버의 이전 JAR로 복구한다.
 
 ## production 환경 설정
 
@@ -60,7 +68,7 @@ SSH 계정에 기존 배포 스크립트를 sudo로 실행할 권한이 있어�
 
 운영 빌드는 로그인 파일을 src/main/resources/credentials에 복원한다. 완성된 JAR에는 비밀값이 포함되므로 공개 아티팩트에 올리지 않는다.
 
-Actions는 JAR 하나를 /home/taeho/app에 SCP로 전송한다. 업로드가 완료되면 임시 파일을 running-1.0.0.jar로 교체하고 SSH로 기존 blue-green-deploy.sh를 실행한다. 버전 인자는 실행 대상 커밋 SHA다. 과거 실행을 다시 실행하면 해당 커밋이 배포되므로 최신 배포는 새로 시작한다.
+Actions는 JAR 하나를 /home/taeho/app에 SCP로 전송한다. 업로드가 완료되면 임시 파일을 `app.jar`로 이동하고 SSH로 `blue-green-deploy-production.sh`를 실행한다. 버전 인자는 실행 대상 커밋 SHA다. 과거 실행을 다시 실행하면 해당 커밋이 배포되므로 최신 배포는 새로 시작한다.
 
 서버 출력은 공개 로그 노출을 막기 위해 서버 홈의 deploy-<GitHub 실행 ID>.log에 남긴다. Dockerfile, 환경 파일, 배포 스크립트, 상태 확인과 복구는 서버에서 관리한다. 저장소의 스크립트 변경은 서버에 자동 반영되지 않는다.
 

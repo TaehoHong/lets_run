@@ -8,13 +8,13 @@ BLUE_PORT="12642"
 GREEN_PORT="12644"
 VERSION="${1:-}"
 
-if [[ -z "$VERSION" ]]; then
-    echo "Usage: $0 <version>" >&2
+if [[ ! "$VERSION" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Usage: $0 <commit-sha>" >&2
     exit 2
 fi
 
-if [[ ! -f "$APP_DIR/.env" || ! -f "$APP_DIR/Dockerfile" || ! -f "$APP_DIR/running-1.0.0.jar" ]]; then
-    echo "Missing /home/taeho/app/.env, Dockerfile, or running-1.0.0.jar" >&2
+if [[ ! -f "$APP_DIR/.env" || ! -f "$APP_DIR/Dockerfile" || ! -f "$APP_DIR/app.jar" ]]; then
+    echo "Missing /home/taeho/app/.env, Dockerfile, or app.jar" >&2
     exit 1
 fi
 
@@ -59,7 +59,7 @@ set_upstream() {
 }
 
 echo "[1/6] Build image: $image"
-docker build --build-arg JAR_FILE=running-1.0.0.jar -t "$image" "$APP_DIR"
+docker build --build-arg JAR_FILE=app.jar -t "$image" "$APP_DIR"
 
 echo "[2/6] Start $next_color container"
 require_active "$active_color"
@@ -69,6 +69,7 @@ docker run -d \
     --restart unless-stopped \
     --network running-dev \
     --env-file "$APP_DIR/.env" \
+    -e SPRING_PROFILES_ACTIVE=production \
     -e "SERVER_TYPE=$next_color" \
     -e "SERVER_PORT=8080" \
     -p "127.0.0.1:${next_port}:8080" \

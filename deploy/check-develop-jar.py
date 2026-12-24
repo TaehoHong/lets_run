@@ -14,4 +14,4 @@ with ZipFile(sys.argv[1]) as jar:
     files = sorted(name for name in names if name.startswith(root + 'db/migration/') and not name.endswith('/'))
     manifest = ''.join(f'{sha256(jar.read(name)).hexdigest()}  {name[len(root):]}\n' for name in files)
     if manifest != Path(__file__).with_name('develop-migrations.sha256').read_text():
-        sys.exit('Migrations differ from the reviewed V1.17 baseline')
+        sys.exit('Migrations differ from the reviewed migration manifest')

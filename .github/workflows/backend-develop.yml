@@ -28,7 +28,7 @@ jobs:
         run: |
           bash deploy/test-develop.sh
           ./gradlew --no-daemon clean build -PdevelopJar
-          python3 deploy/check-develop-jar.py build/libs/running-1.0.0.jar
+          python3 deploy/check-develop-jar.py build/libs/app.jar
       - name: Deploy selected commit to develop
         env:
           SSH_KEY: ${{ secrets.DEVELOP_DEPLOY_KEY }}
@@ -43,7 +43,7 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$keydir/key"
           unset SSH_KEY
           printf '%s\n' "$KNOWN_HOSTS" > "$keydir/known_hosts"
-          jar=build/libs/running-1.0.0.jar
+          jar=build/libs/app.jar
           sha=$(sha256sum "$jar" | cut -d' ' -f1)
           ssh -T -i "$keydir/key" -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o HostKeyAlias=runtaeho-develop \
