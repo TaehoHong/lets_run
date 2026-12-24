@@ -4,7 +4,7 @@
 
 ## 브랜치 규칙
 
-작업과 커밋은 `main`에서만 한다. `release/*`는 배포·백업용이므로 배포한 뒤에는 커밋·병합·삭제하지 않고 그 작업 폴더의 파일도 고치지 않는다. 쓰기 전에 `git branch --show-current`로 확인한다. 상세 규칙은 [배포와 운영](../docs/03-deployment-rules.md#브랜치-규칙)이 소유한다.
+작업은 `main` 또는 별도 브랜치·워크트리에서 하고 완료하면 `main`에 병합한다. 개발 배포는 `main`을 병합한 `develop`, 운영 배포는 `main`에서 만든 `release/<버전>`에서만 한다. 배포한 `release/*`는 브랜치와 그 작업 폴더의 파일을 절대 바꾸지 않는다. 쓰기 전에 `git branch --show-current`로 확인한다. 상세 순서는 [배포와 운영](../docs/03-deployment-rules.md#브랜치와-배포-규칙)이 소유한다.
 
 ## 코드 구조와 관례
 

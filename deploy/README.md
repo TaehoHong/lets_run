@@ -1,10 +1,10 @@
 # 백엔드 수동 배포
 
-## 로컬에서 개발 서버에 배포
+브랜치와 배포 순서는 [배포와 운영](../../docs/03-deployment-rules.md#브랜치와-배포-규칙)을 따른다.
 
-백엔드 저장소에서 `./deploy/deploy-dev.sh`를 실행한다. JDK 17로 Gradle 테스트를 통과한 뒤 JAR를 빌드하고 개발 서버에 SCP로 전송한다. 서버에서 체크섬을 확인하고 이전 JAR를 백업한 뒤 설치된 `blue-green-deploy.sh`로 전환한다. 로그인 리소스는 기존 로컬 `src/main/resources/credentials/`와 서버 환경을 사용한다.
+## 개발 서버 배포
 
-기본 SSH 대상은 `taeho@192.168.0.139`, 포트는 `300`이다. 등록된 SSH 호스트 키와 배포 계정의 sudo 권한을 사용한다. 다른 개발 주소가 필요하면 `RUNTAEHO_DEV_SSH_TARGET`, `RUNTAEHO_DEV_SSH_PORT`를 지정한다. 기존 SSH 연결을 재사용할 때는 `RUNTAEHO_DEV_SSH_SOCKET`을 지정한다.
+`main`을 `develop`에 병합하고 푸시한 뒤 [Deploy backend develop](https://github.com/TaehoHong/lets_run/actions/workflows/backend-develop.yml)에서 **Run workflow → develop**을 선택한다. `./deploy/deploy-dev.sh`도 같은 워크플로를 실행하며 로컬 파일을 전송하지 않는다. 준비 조건은 `develop` 브랜치의 이 문서에 있다.
 
 ## 로컬·개발 테스트 계정 로그인
 
@@ -16,11 +16,13 @@
 
 ## GitHub에서 운영 배포
 
-[Actions](https://github.com/TaehoHong/lets_run/actions/workflows/backend.yml)에서 **Run workflow → main**을 선택한다. **Run workflow를 누르면 운영 배포가 시작된다.** Gradle 빌드와 테스트가 성공하면 JAR을 전송한다. push만으로는 실행되지 않는다.
+[Actions](https://github.com/TaehoHong/lets_run/actions/workflows/backend.yml)에서 **Run workflow → `release/<버전>`** 을 선택한다. **Run workflow를 누르면 운영 배포가 시작된다.** `main`과 다른 이름의 브랜치에서는 실행되지 않는다. Gradle 빌드와 테스트가 성공하면 JAR을 전송한다. push만으로는 실행되지 않는다.
+
+선택한 브랜치에 들어 있는 워크플로가 실행된다. `release/2.1.0`까지는 `main`만 허용하는 이전 워크플로라서 그 브랜치를 선택해 되돌릴 수 없다. 필요하면 서버의 이전 JAR로 복구한다.
 
 ## production 환경 설정
 
-Settings → Environments → production에서 main만 허용한다. 환경 변수 DEPLOY_HOST, DEPLOY_PORT, DEPLOY_USER, DEPLOY_KNOWN_HOSTS에 서버 주소, 포트, 계정, 검증한 SSH 호스트 키를 등록한다.
+Settings → Environments → production의 허용 브랜치에 `release/*`만 등록한다. 환경 변수 DEPLOY_HOST, DEPLOY_PORT, DEPLOY_USER, DEPLOY_KNOWN_HOSTS에 서버 주소, 포트, 계정, 검증한 SSH 호스트 키를 등록한다.
 
 아래 값은 Environment secrets에 등록한다. 파일은 인코딩하지 않고 원문을 사용한다.
 
@@ -35,7 +37,7 @@ Settings → Environments → production에서 main만 허용한다. 환경 변�
 
 SSH 계정에 기존 배포 스크립트를 sudo로 실행할 권한이 있어야 한다. SSH 로그인과 sudo 암호가 같고 터미널 없이 sudo -S 인증이 가능한 서버를 전제로 한다. Actions는 DEPLOY_PASSWORD를 SSH 표준 입력으로 전달한다. 별도 sudo 시크릿이나 NOPASSWD 설정은 필요하지 않다.
 
-배포 스크립트 전체가 root로 실행된다. 서버에서 스크립트와 상위 디렉터리를 수정할 수 있는 계정, GitHub main 및 production 환경에 접근할 수 있는 계정을 제한한다.
+배포 스크립트 전체가 root로 실행된다. 서버에서 스크립트와 상위 디렉터리를 수정할 수 있는 계정, GitHub의 `release/*`와 production 환경에 접근할 수 있는 계정을 제한한다.
 
 ## 실행 범위
 
