@@ -1,0 +1,50 @@
+name: Deploy backend develop
+run-name: Deploy develop · ${{ github.sha }}
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-develop
+  cancel-in-progress: false
+
+jobs:
+  backend:
+    if: github.ref == 'refs/heads/develop'
+    environment: develop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify develop artifact and switching
+        run: |
+          bash deploy/test-develop.sh
+          ./gradlew --no-daemon clean build -PdevelopJar
+          python3 deploy/check-develop-jar.py build/libs/running-1.0.0.jar
+      - name: Deploy selected commit to develop
+        env:
+          SSH_KEY: ${{ secrets.DEVELOP_DEPLOY_KEY }}
+          SERVER: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keydir=$(mktemp -d)
+          trap 'rm -rf "$keydir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$keydir/key"
+          unset SSH_KEY
+          printf '%s\n' "$KNOWN_HOSTS" > "$keydir/known_hosts"
+          jar=build/libs/running-1.0.0.jar
+          sha=$(sha256sum "$jar" | cut -d' ' -f1)
+          ssh -T -i "$keydir/key" -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o HostKeyAlias=runtaeho-develop \
+            -o UserKnownHostsFile="$keydir/known_hosts" "$SERVER" "deploy $GITHUB_SHA $sha" < "$jar"
