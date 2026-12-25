@@ -8,18 +8,14 @@ import com.example.running.domain.auth.service.OAuthTokenService
 import com.example.running.domain.auth.service.UserSignUpService
 import com.example.running.domain.common.enums.AccountTypeName
 import com.example.running.domain.user.service.UserAgreementService
-import com.example.running.exception.ApiError
-import com.example.running.exception.ApiException
 import com.example.running.security.service.TokenService
 import io.swagger.v3.oas.annotations.Operation
-import org.springframework.core.env.Environment
 import org.springframework.web.bind.annotation.*
 
 @RequestMapping("/api/v1/oauth/{provider}")
 @org.springframework.context.annotation.Profile("production", "develop")
 @RestController
 class OAuthController(
-    private val environment: Environment,
     private val oauthService: OAuthService,
     private val tokenService: TokenService,
     private val userSignUpService: UserSignUpService,
@@ -35,9 +31,6 @@ class OAuthController(
     @RecordActivityLog(ActivityLogType.LOGIN)
     fun getToken(@PathVariable provider: String, @RequestParam code: String): TokenResponse {
         val accountTypeName = AccountTypeName.getByNameIgnoreCase(provider)
-        if (environment.matchesProfiles("develop") && accountTypeName != AccountTypeName.APPLE) {
-            throw ApiException(ApiError.INVALID_REQUEST_ACCOUNT_TYPE)
-        }
 
         return runCatching {
             val loginResult = oauthService.getOAuthLoginResult(accountTypeName, code)

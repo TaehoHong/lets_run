@@ -32,6 +32,7 @@ internal object DeploymentEnvironment {
                 .all { env.getRequiredProperty("garmin.$it").isBlank() }) { "Unexpected Garmin credentials in develop" }
             require(env.getRequiredProperty("notifications.jobs-enabled") == "true")
             require(env.getRequiredProperty("cloud.aws.s3.bucket").isBlank())
+            require(env.getRequiredProperty("credentials.file-path.google") == "file:/run/runtaeho-google/GoogleCredential.json")
             require(env.getRequiredProperty("credentials.file-path.apple") == "file:/run/runtaeho-apple/AppleCredential.json")
             require(env.getRequiredProperty("runtaeho.mcp.enabled") == "false" &&
                 env.getRequiredProperty("runtaeho.mcp.oauth.enabled") == "false")

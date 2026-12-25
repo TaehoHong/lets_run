@@ -64,10 +64,15 @@ sed 's|/usr/bin/sudo|mock-sudo|' develop-ssh-command.sh > "$root/forced"
 [[ $(SSH_ORIGINAL_COMMAND="deploy $sha $digest" bash "$root/forced") == "-n -- /home/taeho/app-dev/blue-green-deploy.sh $sha $digest" ]]
 SSH_ORIGINAL_COMMAND="deploy $sha $digest extra" reject bash "$root/forced"
 SSH_ORIGINAL_COMMAND="id" reject bash "$root/forced"
+mkdir "$root/app-dev/google"
+echo '{}' > "$root/app-dev/google/GoogleCredential.json"
 mkdir "$root/app-dev/apple"
 echo '{}' > "$root/app-dev/apple/AppleCredential.json"
 reject deploy
 echo synthetic > "$root/app-dev/apple/AppleOAuthPrivateKey.p8"
+mv "$root/app-dev/google/GoogleCredential.json" "$root/app-dev/google/absent"
+reject deploy
+mv "$root/app-dev/google/absent" "$root/app-dev/google/GoogleCredential.json"
 reject bash "$root/switch" "$sha" "$digest" < /dev/null
 echo 'SPRING_DATASOURCE_URL=invalid' > "$root/app-dev/.env.develop"
 reject deploy
@@ -77,6 +82,7 @@ echo 'GARMIN_ENABLED=false' > "$root/app-dev/.env.develop"
 INVALID=1 reject deploy
 [[ ! -L "$root/sites-enabled/default" ]]
 SLOW_START=1 deploy
+grep -Fq -- "--mount type=bind,source=$root/app-dev/google,target=/run/runtaeho-google,readonly" "$root/log"
 grep -Fq -- "--mount type=bind,source=$root/app-dev/apple,target=/run/runtaeho-apple,readonly" "$root/log"
 [[ $(cat "$root/app-dev/worker/active") == blue ]]
 [[ "$root/sites-enabled/default" -ef "$site" ]]

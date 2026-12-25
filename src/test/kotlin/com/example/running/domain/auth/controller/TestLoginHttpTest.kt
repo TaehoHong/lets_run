@@ -136,17 +136,12 @@ class TestLoginHttpTest {
     }
 
     @Test
-    fun `develop accepts only Apple OAuth and production keeps both providers`() {
+    fun `develop and production accept Apple and Google OAuth`() {
         for (profile in listOf("develop", "production")) withContext(profile) { context, mvc ->
             val oauth = context.getBean(OAuthService::class.java)
             val accounts = context.getBean(UserAccountService::class.java)
             for (provider in listOf(AccountTypeName.APPLE, AccountTypeName.GOOGLE)) {
                 val request = get("/api/v1/oauth/${provider.name.lowercase()}").param("code", "sample")
-                if (profile == "develop" && provider == AccountTypeName.GOOGLE) {
-                    mvc.perform(request).andExpect(status().isBadRequest)
-                    verify(oauth, never()).getOAuthLoginResult(provider, "sample")
-                    continue
-                }
                 val account = UserAccount(User(8), provider.id, FIRST_EMAIL, null)
                 `when`(accounts.getByEmailAndAccountType(FIRST_EMAIL, provider)).thenReturn(account)
                 `when`(oauth.getOAuthLoginResult(provider, "sample"))

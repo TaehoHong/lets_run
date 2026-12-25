@@ -12,6 +12,8 @@ cd "$APP_DIR"
 exec 9>deploy.lock
 flock -n 9
 [[ -f .env.develop && -f Dockerfile && -f "$NGINX_CONF" && -d worker ]]
+[[ -d google && ! -L google && -f google/GoogleCredential.json && -s google/GoogleCredential.json &&
+   ! -L google/GoogleCredential.json ]] || { echo "Invalid Google login file" >&2; exit 1; }
 [[ -d apple && ! -L apple ]]
 for file in apple/AppleCredential.json apple/AppleOAuthPrivateKey.p8; do
     [[ -f "$file" && -s "$file" && ! -L "$file" ]] || { echo "Invalid Apple login file" >&2; exit 1; }
@@ -82,6 +84,7 @@ docker run -d --restart unless-stopped --name "$next_container" \
     --network "$network" -p "127.0.0.1:$port:8080" --memory 768m --cpus 1 \
     --log-opt max-size=10m --log-opt max-file=3 --env-file .env.develop \
     -e SERVER_NAME=running-backend-develop -e SERVER_TYPE="$next" -e SPRING_PROFILES_ACTIVE=develop \
+    --mount "type=bind,source=$APP_DIR/google,target=/run/runtaeho-google,readonly" \
     --mount "type=bind,source=$APP_DIR/apple,target=/run/runtaeho-apple,readonly" \
     -v "$APP_DIR/worker:/run/runtaeho:ro" "$image"
 # A cold start on the single-CPU develop host can exceed 80 seconds.

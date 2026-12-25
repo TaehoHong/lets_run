@@ -25,4 +25,5 @@ cloud:
 
 credentials:
   file-path:
+    google: "file:/run/runtaeho-google/GoogleCredential.json"
     apple: "file:/run/runtaeho-apple/AppleCredential.json"
