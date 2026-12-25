@@ -4,12 +4,11 @@ import com.example.running.config.properties.Credential
 import com.example.running.utils.readResourceAsString
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.jsonwebtoken.Jwts
-import io.jsonwebtoken.security.SecureDigestAlgorithm
-import io.jsonwebtoken.security.SignatureAlgorithm
 import jakarta.annotation.PostConstruct
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.core.io.ClassPathResource
 import org.springframework.stereotype.Service
+import java.net.URI
+import java.nio.file.Paths
 import java.security.KeyFactory
 import java.security.PrivateKey
 import java.security.spec.PKCS8EncodedKeySpec
@@ -37,7 +36,15 @@ class AppleClientSecretService(
     @PostConstruct
     fun init() {
         if (appleFilePath.isNullOrBlank()) return
-        appleCredential = objectMapper.readValue(readResourceAsString(appleFilePath), AppleCredential::class.java)
+        val credential = objectMapper.readValue(readResourceAsString(appleFilePath), AppleCredential::class.java)
+        appleCredential = credential
+        if (appleFilePath.startsWith("file:")) {
+            require(credential.clientId == "com.runtaeho.runtaeho.dev")
+            require(!credential.keyId.isNullOrBlank() && !credential.teamId.isNullOrBlank())
+            val key = Paths.get(URI.create(appleFilePath)).resolveSibling("AppleOAuthPrivateKey.p8")
+            require(Paths.get(URI.create(requireNotNull(credential.privateKeyPath))) == key)
+            generateClientSecret() // Reject unreadable or invalid signing keys before switching traffic.
+        }
     }
 
     fun getCredential() = Credential(appleCredential!!.clientId!!, generateClientSecret())
@@ -60,8 +67,7 @@ class AppleClientSecretService(
     }
 
     private fun loadPrivateKey(): PrivateKey {
-        val privateKeyContent = ClassPathResource(this.appleCredential!!.privateKeyPath!!).inputStream.bufferedReader()
-            .readText()
+        val privateKeyContent = readResourceAsString(this.appleCredential!!.privateKeyPath!!)
             .replace("-----BEGIN PRIVATE KEY-----", "")
             .replace("-----END PRIVATE KEY-----", "")
             .replace("\\s".toRegex(), "")

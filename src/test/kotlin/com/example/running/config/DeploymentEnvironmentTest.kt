@@ -40,6 +40,7 @@ class DeploymentEnvironmentTest {
         for ((key, bad) in mapOf(
             "DB_USER" to "root", "spring.datasource.url" to "jdbc:mariadb://test.invalid:3306/running",
             "spring.flyway.enabled" to "true", "spring.datasource.hikari.jdbc-url" to "jdbc:unexpected",
+            "credentials.file-path.apple" to "credentials/AppleCredential.json",
             "GARMIN_ENABLED" to "true", "GARMIN_CLIENT_SECRET" to "test",
             "runtaeho.mcp.enabled" to "true", "garmin.redirect-uri" to "https://dev-api-run-taeho.com:12643/api/v1/garmin/callback",
         )) {

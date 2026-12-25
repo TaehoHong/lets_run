@@ -1,7 +1,11 @@
 package com.example.running.domain.auth.controller
 
 import com.example.running.config.PasswordEncoderConfig
+import com.example.running.domain.auth.service.OAuthService
+import com.example.running.domain.auth.service.OAuthTokenService
 import com.example.running.domain.auth.service.UserSignUpService
+import com.example.running.domain.auth.service.dto.OAuthAccountInfoDto
+import com.example.running.domain.auth.service.dto.OAuthLoginResultDto
 import com.example.running.domain.auth.service.dto.UserCreationDto
 import com.example.running.domain.avatar.service.AvatarService
 import com.example.running.domain.common.enums.AccountTypeName
@@ -28,6 +32,7 @@ import org.springframework.mock.web.MockServletContext
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.test.context.support.TestPropertySourceUtils
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
 import org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder
@@ -43,6 +48,8 @@ class TestLoginHttpTest {
     @EnableWebMvc
     class TestConfiguration {
         @Bean fun mapper(): ObjectMapper = jacksonObjectMapper()
+        @Bean fun oauth(): OAuthService = mock(OAuthService::class.java)
+        @Bean fun oauthTokens(): OAuthTokenService = mock(OAuthTokenService::class.java)
         @Bean fun users(): UserService = mock(UserService::class.java)
         @Bean fun accounts(): UserAccountService = mock(UserAccountService::class.java)
         @Bean fun agreements(): UserAgreementService = mock(UserAgreementService::class.java)
@@ -128,6 +135,28 @@ class TestLoginHttpTest {
         }
     }
 
+    @Test
+    fun `develop accepts only Apple OAuth and production keeps both providers`() {
+        for (profile in listOf("develop", "production")) withContext(profile) { context, mvc ->
+            val oauth = context.getBean(OAuthService::class.java)
+            val accounts = context.getBean(UserAccountService::class.java)
+            for (provider in listOf(AccountTypeName.APPLE, AccountTypeName.GOOGLE)) {
+                val request = get("/api/v1/oauth/${provider.name.lowercase()}").param("code", "sample")
+                if (profile == "develop" && provider == AccountTypeName.GOOGLE) {
+                    mvc.perform(request).andExpect(status().isBadRequest)
+                    verify(oauth, never()).getOAuthLoginResult(provider, "sample")
+                    continue
+                }
+                val account = UserAccount(User(8), provider.id, FIRST_EMAIL, null)
+                `when`(accounts.getByEmailAndAccountType(FIRST_EMAIL, provider)).thenReturn(account)
+                `when`(oauth.getOAuthLoginResult(provider, "sample"))
+                    .thenReturn(OAuthLoginResultDto(OAuthAccountInfoDto(FIRST_EMAIL, null), "refresh"))
+                mvc.perform(request).andExpect(status().isOk).andExpect(jsonPath("$.accessToken").isNotEmpty)
+                verify(context.getBean(OAuthTokenService::class.java)).saveOrUpdate(account, "refresh")
+            }
+        }
+    }
+
     private fun withContext(
         vararg profiles: String,
         configured: Boolean = true,
@@ -142,7 +171,7 @@ class TestLoginHttpTest {
                 TestPropertySourceUtils.addInlinedPropertiesToEnvironment(context,
                     "RUNTAEHO_TEST_LOGIN_ACCOUNTS=$accountConfig")
             }
-            context.register(TestConfiguration::class.java, PasswordEncoderConfig::class.java,
+            context.register(TestConfiguration::class.java, OAuthController::class.java, PasswordEncoderConfig::class.java,
                 UserSignUpService::class.java, TestLoginController::class.java, ControllerAdvice::class.java,
                 SecurityConfig::class.java, AuthenticationFilter::class.java,
                 JwtAuthenticationEntryPoint::class.java, CustomAccessDeniedHandler::class.java)

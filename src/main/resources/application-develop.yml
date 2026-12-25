@@ -25,4 +25,4 @@ cloud:
 
 credentials:
   file-path:
-    apple: ""
+    apple: "file:/run/runtaeho-apple/AppleCredential.json"

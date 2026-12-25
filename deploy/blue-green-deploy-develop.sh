@@ -12,6 +12,10 @@ cd "$APP_DIR"
 exec 9>deploy.lock
 flock -n 9
 [[ -f .env.develop && -f Dockerfile && -f "$NGINX_CONF" && -d worker ]]
+[[ -d apple && ! -L apple ]]
+for file in apple/AppleCredential.json apple/AppleOAuthPrivateKey.p8; do
+    [[ -f "$file" && -s "$file" && ! -L "$file" ]] || { echo "Invalid Apple login file" >&2; exit 1; }
+done
 [[ ! -L "$NGINX_CONF" && ! "$NGINX_CONF" -ef /etc/nginx/sites-available/dev-runtaeho ]]
 [[ ! -e "$link" && ! -L "$link" || "$link" -ef "$NGINX_CONF" ]] || exit 1
 # Reject overrides of Spring, the JVM and the deployer's routing settings.
@@ -78,6 +82,7 @@ docker run -d --restart unless-stopped --name "$next_container" \
     --network "$network" -p "127.0.0.1:$port:8080" --memory 768m --cpus 1 \
     --log-opt max-size=10m --log-opt max-file=3 --env-file .env.develop \
     -e SERVER_NAME=running-backend-develop -e SERVER_TYPE="$next" -e SPRING_PROFILES_ACTIVE=develop \
+    --mount "type=bind,source=$APP_DIR/apple,target=/run/runtaeho-apple,readonly" \
     -v "$APP_DIR/worker:/run/runtaeho:ro" "$image"
 for _ in {1..40}; do
     if healthy "$port" "$next"; then break; fi
