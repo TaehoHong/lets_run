@@ -25,6 +25,10 @@ case "$(basename "$0")" in
                 if [[ "$*" == *Config.Image* ]]; then echo "${BLUE_IMAGE:-unknown}"; else echo 0; fi ;;
         esac ;;
     curl)
+        if [[ ${SLOW_START:-0} == 1 && "$*" == *:12652/healthy-check ]]; then
+            echo probe >> "$root/startup"
+            [[ $(wc -l < "$root/startup") -gt 43 ]] || exit 1
+        fi
         [[ ${UNHEALTHY:-0} == 0 || "$*" == *:12653/* ]] || exit 1
         if [[ ${OLD_503:-0} == 1 && "$*" == */healthy-check &&
               ( "$*" == *:12652/* || ( "$*" == *:12653/* && $(cat "$root/live") == blue ) ) ]]; then
@@ -72,7 +76,7 @@ reject deploy
 echo 'GARMIN_ENABLED=false' > "$root/app-dev/.env.develop"
 INVALID=1 reject deploy
 [[ ! -L "$root/sites-enabled/default" ]]
-deploy
+SLOW_START=1 deploy
 grep -Fq -- "--mount type=bind,source=$root/app-dev/apple,target=/run/runtaeho-apple,readonly" "$root/log"
 [[ $(cat "$root/app-dev/worker/active") == blue ]]
 [[ "$root/sites-enabled/default" -ef "$site" ]]

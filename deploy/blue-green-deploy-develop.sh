@@ -84,7 +84,8 @@ docker run -d --restart unless-stopped --name "$next_container" \
     -e SERVER_NAME=running-backend-develop -e SERVER_TYPE="$next" -e SPRING_PROFILES_ACTIVE=develop \
     --mount "type=bind,source=$APP_DIR/apple,target=/run/runtaeho-apple,readonly" \
     -v "$APP_DIR/worker:/run/runtaeho:ro" "$image"
-for _ in {1..40}; do
+# A cold start on the single-CPU develop host can exceed 80 seconds.
+for _ in {1..75}; do
     if healthy "$port" "$next"; then break; fi
     sleep 2
 done
