@@ -106,6 +106,7 @@ internal class InvitePage(private val publicUrl: String, private val device: Inv
               padding: 10px 16px; border-radius: 8px; background: #45da31; color: #202020; font-weight: 700; text-decoration: none; }
             nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 16px; margin: 8px 20px; }
             nav a { padding: 12px; color: #116b37; font-weight: 700; text-decoration: none; }
+            .button + nav a { font-size: 0.875rem; font-weight: 500; }
             nav + p { text-align: center; font-size: 0.875rem; }
             a:focus-visible { outline: 2px solid #116b37; outline-offset: 3px; }
         """.trimIndent()
