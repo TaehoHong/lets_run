@@ -29,7 +29,9 @@ class AuthenticationFilter(
     override fun shouldNotFilter(request: HttpServletRequest): Boolean =
         McpEndpoints.matches(request) || McpEndpoints.matchesOAuth(request) ||
         (request.method == "GET" && request.requestURI == "/api/v1/garmin/callback") ||
-        (request.method == "POST" && request.requestURI == "/api/v1/garmin/webhook")
+        (request.method == "POST" && request.requestURI in setOf(
+            "/api/v1/garmin/webhook", "/api/v1/billing/notifications/apple", "/api/v1/billing/notifications/google"
+        ))
 
     override fun doFilterInternal(
         request: HttpServletRequest,

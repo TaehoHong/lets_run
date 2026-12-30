@@ -18,7 +18,7 @@ class ItemCatalogController(private val itemService: ItemService) {
     @GetMapping("/items")
     fun getItems(@ModelAttribute request: ItemSearchRequest): CursorResult<ItemSearchResponse> =
         authenticateWithUser { userId ->
-            itemService.getItemDtoPage(userId, request).of(::ItemSearchResponse)
+            itemService.getCatalogItemPage(userId, request).of(::ItemSearchResponse)
         }
 
     @GetMapping("/progress")

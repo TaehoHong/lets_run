@@ -5,16 +5,28 @@ DELIMITER //
 BEGIN NOT ATOMIC
     DECLARE initial_count, hr, cl, pt INT;
     DECLARE product_id BIGINT UNSIGNED;
+    DECLARE has_purchase_method BOOLEAN;
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
         ROLLBACK;
         RESIGNAL;
     END;
     START TRANSACTION;
+    SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = DATABASE() AND table_name = 'item' AND column_name = 'purchase_method')
+        INTO has_purchase_method;
     SELECT last_catalog_no INTO hr FROM item_type WHERE id=1 AND name='HAIR' AND catalog_code='HR' FOR UPDATE;
     SELECT last_catalog_no INTO cl FROM item_type WHERE id=2 AND name='CLOTH' AND catalog_code='CL' FOR UPDATE;
     SELECT last_catalog_no INTO pt FROM item_type WHERE id=3 AND name='PANT' AND catalog_code='PT' FOR UPDATE;
-    SELECT COUNT(*) INTO initial_count FROM item;
+    -- Count only the original slots when the store collection was installed first.
+    IF hr = 39 AND cl = 21 AND pt = 19 THEN
+        SELECT MAX(IF(item_type_id=1, catalog_no, NULL)), MAX(IF(item_type_id=2, catalog_no, NULL)),
+               MAX(IF(item_type_id=3, catalog_no, NULL))
+        INTO hr, cl, pt FROM item WHERE item_type_id BETWEEN 1 AND 3
+            AND catalog_no <= CASE item_type_id WHEN 1 THEN 37 WHEN 2 THEN 18 ELSE 16 END;
+    END IF;
+    SELECT COUNT(*) INTO initial_count FROM item WHERE item_type_id BETWEEN 1 AND 4
+        AND catalog_no <= CASE item_type_id WHEN 1 THEN 37 WHEN 2 THEN 18 ELSE 16 END;
     IF hr IS NULL OR cl IS NULL OR pt IS NULL OR NOT (
         (initial_count=56 AND hr=32 AND cl=13 AND pt=12) OR
         (initial_count=68 AND hr=36 AND cl=17 AND pt=16) OR
@@ -22,12 +34,12 @@ BEGIN NOT ATOMIC
     ) OR (SELECT COUNT(*) FROM language WHERE code IN ('ko','ja') AND is_enabled=1) <> 2 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Unexpected catalog revision or languages';
     END IF;
-    IF initial_count < 86 THEN
+    IF initial_count < 86 AND NOT EXISTS (SELECT 1 FROM item_type WHERE id=4) THEN
         IF EXISTS (SELECT 1 FROM item_type WHERE id=4 OR name='SHOE' OR catalog_code='SH') THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Shoe slot already allocated';
         END IF;
         INSERT INTO item_type(id,name,catalog_code,last_catalog_no) VALUES(4,'SHOE','SH',16);
-    ELSEIF NOT EXISTS (SELECT 1 FROM item_type WHERE id=4 AND name='SHOE' AND catalog_code='SH' AND last_catalog_no=16) THEN
+    ELSEIF NOT EXISTS (SELECT 1 FROM item_type WHERE id=4 AND name='SHOE' AND catalog_code='SH' AND last_catalog_no IN (16,19)) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Invalid shoe slot';
     END IF;
     -- Keep existing IDs, free flags and names. Only four legacy labels need corrections.
@@ -128,6 +140,9 @@ BEGIN NOT ATOMIC
                    CONCAT('Assets/05.Resource/',product.part,'/'),product.cost,product.grade,1,
                    product.resource_key='New_Shoe_02',product.num,product.free_item);
             SET product_id=LAST_INSERT_ID();
+            IF has_purchase_method THEN
+                UPDATE item SET purchase_method = 'POINT' WHERE id = product_id AND point > 0 AND is_free = 0;
+            END IF;
             INSERT INTO item_translation(item_id,language_id,display_name)
             SELECT product_id,id,IF(code='ko',product.ko,product.ja) FROM language WHERE code IN ('ko','ja');
         ELSE
@@ -155,8 +170,9 @@ BEGIN NOT ATOMIC
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Missing or inconsistent translations';
         END IF;
     END FOR;
-    UPDATE item_type SET last_catalog_no=CASE id WHEN 1 THEN 37 WHEN 2 THEN 18 ELSE 16 END WHERE id IN (1,2,3);
-    IF (SELECT COUNT(*) FROM item)<>86 THEN
+    UPDATE item_type SET last_catalog_no=GREATEST(last_catalog_no, CASE id WHEN 1 THEN 37 WHEN 2 THEN 18 ELSE 16 END) WHERE id IN (1,2,3);
+    IF (SELECT COUNT(*) FROM item WHERE item_type_id BETWEEN 1 AND 4
+        AND catalog_no <= CASE item_type_id WHEN 1 THEN 37 WHEN 2 THEN 18 ELSE 16 END)<>86 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Expected 86 items';
     END IF;
     COMMIT;

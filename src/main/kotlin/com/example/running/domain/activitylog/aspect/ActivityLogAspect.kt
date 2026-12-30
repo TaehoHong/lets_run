@@ -39,9 +39,11 @@ class ActivityLogAspect(private val events: ApplicationEventPublisher) {
         }
     }
 
-    @AfterReturning(pointcut = "@annotation(activity) && args(userId, ..)", argNames = "activity,userId")
-    fun purchase(activity: RecordActivityLog, userId: Long) {
-        if (activity.value == ActivityLogType.ITEM_PURCHASE) publish(userId, activity.value)
+    @AfterReturning(
+        pointcut = "@annotation(activity) && args(userId, ..)", returning = "charged", argNames = "activity,userId,charged",
+    )
+    fun purchase(activity: RecordActivityLog, userId: Long, charged: Boolean) {
+        if (charged && activity.value == ActivityLogType.ITEM_PURCHASE) publish(userId, activity.value)
     }
 
     @AfterReturning(pointcut = "@annotation(activity) && args(userId, *, itemIds, ..)", argNames = "activity,userId,itemIds")

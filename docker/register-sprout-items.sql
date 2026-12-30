@@ -5,6 +5,7 @@ DELIMITER //
 BEGIN NOT ATOMIC
     DECLARE hr, cl, pt INT;
     DECLARE new_id BIGINT UNSIGNED;
+    DECLARE has_purchase_method BOOLEAN;
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
         ROLLBACK;
@@ -12,11 +13,19 @@ BEGIN NOT ATOMIC
     END;
 
     START TRANSACTION;
+    SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = DATABASE() AND table_name = 'item' AND column_name = 'purchase_method')
+        INTO has_purchase_method;
     SELECT last_catalog_no INTO hr FROM item_type WHERE catalog_code = 'HR' AND name = 'HAIR' FOR UPDATE;
     SELECT last_catalog_no INTO cl FROM item_type WHERE catalog_code = 'CL' AND name = 'CLOTH' FOR UPDATE;
     SELECT last_catalog_no INTO pt FROM item_type WHERE catalog_code = 'PT' AND name = 'PANT' FOR UPDATE;
+    -- The store collection reserves higher catalog numbers independently of this fixture.
+    IF hr = 39 AND cl = 21 AND pt = 19 THEN
+        SET hr = 32, cl = 13, pt = 12;
+    END IF;
     IF NOT (hr <=> 32 AND cl <=> 13 AND pt <=> 12)
-        OR (SELECT COUNT(*) FROM item) <> 56
+        OR (SELECT COUNT(*) FROM item WHERE item_type_id BETWEEN 1 AND 3
+            AND catalog_no <= CASE item_type_id WHEN 1 THEN 37 WHEN 2 THEN 18 ELSE 16 END) <> 56
         OR (SELECT COUNT(*) FROM language WHERE code IN ('ko', 'ja') AND is_enabled = 1) <> 2 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Expected the original local V1.13.2 catalog';
     END IF;
@@ -39,17 +48,24 @@ BEGIN NOT ATOMIC
         IF EXISTS (SELECT 1 FROM item WHERE name = product.resource_key) THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Item key already registered';
         END IF;
-        UPDATE item_type SET last_catalog_no = last_catalog_no + 1 WHERE name = UPPER(product.part);
+        CASE product.part
+            WHEN 'Hair' THEN SET hr = hr + 1;
+            WHEN 'Cloth' THEN SET cl = cl + 1;
+            WHEN 'Pant' THEN SET pt = pt + 1;
+        END CASE;
         INSERT INTO item (item_type_id, name, file_path, unity_file_path, point, tier,
                           is_active, is_default, catalog_no, is_free)
         SELECT id, product.resource_key, CONCAT('items/', product.part, '/'),
                CONCAT('Assets/05.Resource/', product.part, '/'), 1000, product.grade,
-               1, 0, last_catalog_no, 0
+               1, 0, CASE id WHEN 1 THEN hr WHEN 2 THEN cl ELSE pt END, 0
         FROM item_type WHERE name = UPPER(product.part);
         IF ROW_COUNT() <> 1 THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Expected one item per key';
         END IF;
         SET new_id = LAST_INSERT_ID();
+        IF has_purchase_method THEN
+            UPDATE item SET purchase_method = 'POINT' WHERE id = new_id AND point > 0 AND is_free = 0;
+        END IF;
         INSERT INTO item_translation (item_id, language_id, display_name)
         SELECT new_id, id, IF(code = 'ko', product.ko, product.ja)
         FROM language WHERE code IN ('ko', 'ja') AND is_enabled = 1;
@@ -57,6 +73,8 @@ BEGIN NOT ATOMIC
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Expected both ko and ja translations';
         END IF;
     END FOR;
+    UPDATE item_type SET last_catalog_no = GREATEST(last_catalog_no, CASE id WHEN 1 THEN hr WHEN 2 THEN cl ELSE pt END)
+    WHERE id IN (1,2,3);
     COMMIT;
 END//
 DELIMITER ;

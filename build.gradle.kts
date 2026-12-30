@@ -50,6 +50,9 @@ dependencies {
     implementation("io.modelcontextprotocol.sdk:mcp-core:2.2.0")
     implementation("io.modelcontextprotocol.sdk:mcp-json-jackson2:2.2.0")
     implementation("com.google.zxing:core:3.5.4")
+    implementation("com.apple.itunes.storekit:app-store-server-library:6.0.0")
+    implementation("com.google.apis:google-api-services-androidpublisher:v3-rev20261215-2.9.4")
+    implementation("com.google.auth:google-auth-library-oauth2-http:1.61.0")
 
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     implementation("org.jetbrains.kotlin:kotlin-reflect")

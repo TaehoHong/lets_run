@@ -21,13 +21,20 @@ class ItemService(
     private val log = KotlinLogging.logger {}
 
     @Transactional(readOnly = true)
-    fun getItemDtoPage(userId: Long, itemSearchRequest: ItemSearchRequest): CursorResult<ItemDto> {
-        if (itemSearchRequest.size <= 0) {
+    fun getDressingItemPage(userId: Long, request: ItemSearchRequest) =
+        itemPage(userId, request, forDressing = true)
+
+    @Transactional(readOnly = true)
+    fun getCatalogItemPage(userId: Long, request: ItemSearchRequest) =
+        itemPage(userId, request, forDressing = false)
+
+    private fun itemPage(userId: Long, request: ItemSearchRequest, forDressing: Boolean): CursorResult<ItemDto> {
+        if (request.size <= 0) {
             throw ApiException("Size must be positive", HttpStatus.BAD_REQUEST)
         }
-        val rows = catalogRepository.findItems(userId, itemSearchRequest)
-        val content = rows.take(itemSearchRequest.size)
-        return CursorResult(content, content.lastOrNull()?.id, rows.size > itemSearchRequest.size)
+        val rows = catalogRepository.findItems(userId, request, forDressing)
+        val content = rows.take(request.size)
+        return CursorResult(content, content.lastOrNull()?.id, rows.size > request.size)
     }
 
     @Transactional(readOnly = true)

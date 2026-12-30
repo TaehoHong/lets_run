@@ -1,5 +1,6 @@
 package com.example.running.domain.avatar.controller.dto
 
+import com.example.running.domain.avatar.enums.ItemPurchaseMethod
 import com.example.running.domain.avatar.service.dto.ItemDto
 
 class ItemSearchRequest(
@@ -32,6 +33,8 @@ class ItemSearchResponse(
     val tier: ItemTier,
     val catalogNumber: String,
     val isFree: Boolean,
+    val purchaseMethod: ItemPurchaseMethod? = null,
+    val paidCurrencyPrice: Int? = null,
     val isOwned: Boolean = false,
 ) {
     constructor(item: ItemDto): this(
@@ -46,6 +49,8 @@ class ItemSearchResponse(
         tier = item.tier,
         catalogNumber = item.catalogNumber,
         isFree = item.isFree,
+        purchaseMethod = item.purchaseMethod,
+        paidCurrencyPrice = item.paidCurrencyPrice,
         isOwned = item.isOwnedByUser
     )
 }

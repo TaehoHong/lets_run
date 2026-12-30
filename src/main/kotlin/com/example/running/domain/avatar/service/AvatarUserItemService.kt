@@ -4,6 +4,7 @@ import com.example.running.domain.avatar.AvatarAssets
 import com.example.running.domain.avatar.controller.dto.ItemOwnership
 import com.example.running.domain.avatar.controller.dto.ItemSearchRequest
 import com.example.running.domain.avatar.entity.AvatarUserItem
+import com.example.running.domain.avatar.entity.ItemType
 import com.example.running.domain.avatar.entity.UserItem
 import com.example.running.domain.avatar.repository.AvatarUserItemQueryRepository
 import com.example.running.domain.avatar.repository.AvatarUserItemRepository
@@ -65,6 +66,9 @@ class AvatarUserItemService(
             throw ApiException("보유하지 않은 아이템이 존재합니다.", HttpStatus.BAD_REQUEST)
         }
         val slots = (owned + previous).map { it.item.itemType.id }.toSet()
+        if (ItemType.BACKGROUND_ID in slots) {
+            throw ApiException("배경은 아바타에 착용할 수 없습니다.", HttpStatus.BAD_REQUEST)
+        }
         if (slots.size != itemIds.size || slots.size != owned.size + previous.size) {
             throw ApiException("중복된 타입이 존재합니다.", HttpStatus.BAD_REQUEST)
         }

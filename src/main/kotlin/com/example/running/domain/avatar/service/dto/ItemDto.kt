@@ -1,5 +1,6 @@
 package com.example.running.domain.avatar.service.dto
 
+import com.example.running.domain.avatar.enums.ItemPurchaseMethod
 import com.example.running.domain.avatar.controller.dto.ItemTier
 
 class ItemDto (
@@ -15,4 +16,6 @@ class ItemDto (
     val tier: ItemTier,
     val catalogNumber: String,
     val isFree: Boolean,
+    val purchaseMethod: ItemPurchaseMethod? = null,
+    val paidCurrencyPrice: Int? = null,
 )

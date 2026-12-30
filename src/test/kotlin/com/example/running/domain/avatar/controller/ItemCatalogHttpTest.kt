@@ -134,7 +134,7 @@ class ItemCatalogHttpTest {
                 20,
                 true,
             )
-        }.`when`(items).getItemDtoPage(eq(7L), any(ItemSearchRequest::class.java) ?: ItemSearchRequest())
+        }.`when`(items).getCatalogItemPage(eq(7L), any(ItemSearchRequest::class.java) ?: ItemSearchRequest())
 
         mvc.perform(get("/api/v1/item-catalog/items").header("Authorization", "Bearer runner")
             .param("language", "ja").param("itemTypeId", "1").param("ownership", "OWNED").param("tier", "RARE")
@@ -168,7 +168,7 @@ class ItemCatalogHttpTest {
             assertEquals(ItemSort.DEFAULT, request.sort)
             assertEquals(SortDirection.ASC, request.direction)
             CursorResult<ItemDto>(emptyList(), null, false)
-        }.`when`(items).getItemDtoPage(eq(7L), any(ItemSearchRequest::class.java) ?: ItemSearchRequest())
+        }.`when`(items).getDressingItemPage(eq(7L), any(ItemSearchRequest::class.java) ?: ItemSearchRequest())
 
         mvc.perform(get("/api/v1/items").header("Authorization", "Bearer runner").param("excludeMyItems", "true").param("itemType", "2"))
             .andExpect(status().isOk)

@@ -12,4 +12,8 @@ class ItemType(
 
     @Column(name = "name", nullable = false, columnDefinition = "VARCHAR(16)")
     val name: String
-)
+) {
+    companion object {
+        const val BACKGROUND_ID: Short = 5
+    }
+}

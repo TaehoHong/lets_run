@@ -23,6 +23,12 @@ import com.example.running.domain.common.enums.AccountTypeName
 import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.entity.UserAccount
 import com.example.running.domain.user.repository.QUserRepositoryImpl
+import com.example.running.domain.user.repository.UserRepository
+import com.example.running.domain.wallet.repository.PaidCurrencyHistoryRepository
+import com.example.running.domain.avatar.controller.dto.ItemPaymentRequest
+import com.example.running.domain.avatar.enums.ItemPaymentMethod
+import com.example.running.domain.wallet.controller.PaidCurrencyController
+import com.example.running.domain.wallet.service.PaidCurrencyService
 import com.example.running.exception.ControllerAdvice
 import com.example.running.security.vo.AuthenticationVo
 import com.querydsl.jpa.impl.JPAQueryFactory
@@ -69,12 +75,14 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     private val points: UserPointService,
     controller: AvatarController,
     purchases: UserItemController,
+    currency: PaidCurrencyService,
     items: ItemService,
 ) {
     @Configuration
-    @EnableJpaRepositories(basePackageClasses = [AvatarRepository::class, UserPointRepository::class, AppVersionRepository::class])
+    @EnableJpaRepositories(basePackageClasses = [AvatarRepository::class, UserPointRepository::class, AppVersionRepository::class,
+        PaidCurrencyHistoryRepository::class, UserRepository::class])
     @EnableTransactionManagement
-    @Import(AppVersionService::class, UserItemController::class, ItemPurchaseService::class, UserPointService::class,
+    @Import(PaidCurrencyService::class, AppVersionService::class, UserItemController::class, ItemPurchaseService::class, UserPointService::class,
         UserPointHistoryService::class, AvatarController::class, AvatarService::class, AvatarUserItemService::class, UserItemService::class,
         ItemService::class, AvatarUserItemQueryRepository::class, ItemCatalogRepository::class)
     class Config {
@@ -94,13 +102,14 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     }
 
     @PersistenceContext private lateinit var em: EntityManager
-    private val mvc = MockMvcBuilders.standaloneSetup(controller, purchases, ItemController(items), ItemCatalogController(items))
+    private val mvc = MockMvcBuilders.standaloneSetup(controller, purchases, PaidCurrencyController(currency),
+        ItemController(items), ItemCatalogController(items))
         .defaultRequest<StandaloneMockMvcBuilder>(get("/").header("X-App-Platform", "IOS").header("X-App-Version", "1.17.0"))
         .setControllerAdvice(ControllerAdvice()).build()
     private val me = User(0)
     private val other = User(0)
     private var avatar = 0L
-    private val split by lazy { jdbc.queryForObject("SELECT COUNT(*) FROM item", Int::class.java) == 86 }
+    private val split by lazy { jdbc.queryForObject("SELECT COUNT(*) FROM item WHERE name = 'New_Shoe_02'", Int::class.java) == 1 }
     private val defaults get() = if (split) 4 else 3
     private val shoes get() = if (split) setOf("New_Shoe_02") else emptySet()
     private val client get() = if (split) "sprout-11-shoes" else "sprout-11"
@@ -125,6 +134,7 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
         tx.executeWithoutResult {
             jdbc.update("DELETE FROM avatar_user_item WHERE avatar_id IN (SELECT id FROM avatar WHERE user_id IN (?, ?))", me.id, other.id)
             jdbc.update("DELETE FROM avatar WHERE user_id IN (?, ?)", me.id, other.id)
+            jdbc.update("DELETE FROM paid_currency_history WHERE user_id=?", me.id)
             jdbc.update("DELETE FROM user_item WHERE user_id IN (?, ?)", me.id, other.id)
             jdbc.update("DELETE FROM user_point_history WHERE user_id=?", me.id)
             jdbc.update("DELETE FROM user_point WHERE user_id=?", me.id)
@@ -334,7 +344,7 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     @ParameterizedTest
     @CsvSource("solar,#FFFFFF", "aurora,#9370DB", "rally,#000000", "morning,#8B4513")
     fun `new items can be purchased and equipped independently`(theme: String, dye: String) {
-        assumeTrue(jdbc.queryForObject("SELECT COUNT(*) FROM item", Int::class.java) != 56)
+        assumeTrue(jdbc.queryForObject("SELECT COUNT(*) FROM item WHERE name = 'solar-top'", Int::class.java) == 1)
         val names = listOf("$theme-hair", "$theme-top", "$theme-bottom") + if (split) listOf("$theme-shoes") else emptyList()
         val ids = names.map { item(it) }
         jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,30000)", me.id)
@@ -360,7 +370,7 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
 
     @Test
     fun `legacy catalog and avatar never expose or silently erase sprout slots`() {
-        assumeTrue(jdbc.queryForObject("SELECT COUNT(*) FROM item", Int::class.java) != 56)
+        assumeTrue(jdbc.queryForObject("SELECT COUNT(*) FROM item WHERE name = 'solar-top'", Int::class.java) == 1)
         val shirt = item("solar-top")
         jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,8000)", me.id)
         for (route in listOf("/api/v1/items", "/api/v1/item-catalog/items")) {
@@ -401,6 +411,8 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
         jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,1500)", me.id)
         mvc.perform(get("/api/v1/item-catalog/progress").header("X-Avatar-Assets", client))
             .andExpect(jsonPath("$.totalCount").value(86)).andExpect(jsonPath("$.ownedCount").value(4))
+        mvc.perform(get("/api/v1/item-catalog/progress").header("X-Avatar-Assets", "sprout-12-store"))
+            .andExpect(jsonPath("$.totalCount").value(97)).andExpect(jsonPath("$.ownedCount").value(4))
         for (old in listOf("unknown", "sprout-11")) {
             for (id in listOf(shoe, pant, item("New_Hair_15"), item("New_Cloth_04"))) {
                 mvc.perform(post("/api/v1/user-items").header("X-Avatar-Assets", old)
@@ -417,6 +429,31 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
             .contentType("application/json").content("""{"itemIds":[$pant]}""")).andExpect(status().isOk)
         assertEquals(setOf(pant, shoe), service.getMainAvatar(me.id).avatarItemDtoList.map { it.itemId }.toSet())
         assertEquals(0, jdbc.queryForObject("SELECT point FROM user_point WHERE user_id=?", Int::class.java, me.id))
+    }
+
+    @Test
+    fun `each item can use its own price and legacy requests never spend paid currency`() {
+        val shirt = item("New_Cloth_08")
+        val second = item("New_Cloth_02")
+        val cost = price(shirt)
+        jdbc.update("INSERT INTO user_point(user_id,point) VALUES (?,?)", me.id, cost)
+        jdbc.update("""INSERT INTO paid_currency_history (user_id, change_type, amount, balance, purchase_id)
+            VALUES (?, 'CHARGE', 80, 80, 1)""", me.id)
+        try {
+            jdbc.update("""UPDATE item SET purchase_method='POINT_OR_PAID_CURRENCY', paid_currency_price=50
+                WHERE id IN (?, ?)""", shirt, second)
+            fun checkout(body: String) = mvc.perform(post("/api/v1/user-items").header("X-Avatar-Assets", client)
+                .contentType("application/json").content(body))
+            checkout("""{"itemIds":[$shirt]}""").andExpect(status().isOk)
+            checkout("""{"itemIds":[$second]}""").andExpect(status().is4xxClientError)
+            mvc.perform(get("/api/v1/paid-currency")).andExpect(jsonPath("$.balance").value(80))
+            checkout("""{"items":[{"itemId":$second,"paymentMethod":"PAID_CURRENCY","price":50}]}""")
+                .andExpect(status().isOk)
+            mvc.perform(get("/api/v1/paid-currency")).andExpect(jsonPath("$.balance").value(30))
+            assertEquals(0L, balance().toLong())
+        } finally {
+            jdbc.update("UPDATE item SET purchase_method='POINT', paid_currency_price=NULL WHERE id IN (?, ?)", shirt, second)
+        }
     }
 
     @Test
@@ -523,10 +560,24 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     private fun price(id: Long) = jdbc.queryForObject("SELECT point FROM item WHERE id=?", Int::class.java, id)!!
 
     @Test
+    fun `concurrent paid purchases cannot spend the same balance or fall back to points`() {
+        fund()
+        val first = item("golden-han")
+        val second = item("spring-bank")
+        jdbc.update("""INSERT INTO paid_currency_history (user_id, change_type, amount, balance, purchase_id)
+            VALUES (?, 'CHARGE', 50, 50, 1)""", me.id)
+        fun buy(id: Long) = purchase.checkout(me.id, listOf(ItemPaymentRequest(id, ItemPaymentMethod.PAID_CURRENCY, 30)))
+        assertEquals(1, concurrent({ buy(first) }, { buy(second) }).count { it })
+        mvc.perform(get("/api/v1/paid-currency")).andExpect(jsonPath("$.balance").value(20))
+        assertEquals(100000, balance())
+        assertEquals(0, ledger())
+    }
+
+    @Test
     fun `concurrent purchases of the same shirt create one entitlement and charge`() {
         fund()
         val shirt = item("New_Cloth_08")
-        val buy = { purchase.purchase(me.id, listOf(shirt)) }
+        val buy: () -> Unit = { purchase.purchase(me.id, listOf(shirt)) }
         assertEquals(1, concurrent(buy, buy).count { it })
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_item WHERE user_id=? AND item_id=?",
             Int::class.java, me.id, shirt))

@@ -8,6 +8,8 @@ import com.example.running.domain.avatar.controller.dto.ItemSort
 import com.example.running.domain.avatar.controller.dto.ItemTier
 import com.example.running.domain.avatar.controller.dto.ItemTypeResponse
 import com.example.running.domain.avatar.controller.dto.SortDirection
+import com.example.running.domain.avatar.entity.ItemType
+import com.example.running.domain.avatar.enums.ItemPurchaseMethod
 import com.example.running.domain.avatar.service.dto.ItemDto
 import com.example.running.domain.avatar.service.dto.ItemTypeDto
 import com.example.running.exception.ApiException
@@ -20,12 +22,14 @@ import java.sql.Types
 @Repository
 class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
 
-    fun findItems(userId: Long, request: ItemSearchRequest): List<ItemDto> {
-        val params = visibilityParams().addValue("userId", userId)
+    fun findItems(userId: Long, request: ItemSearchRequest, forDressing: Boolean = false): List<ItemDto> {
+        val typeId = request.itemTypeId ?: request.itemType
+        val params = visibilityParams(includeBackground = !forDressing && typeId == ItemType.BACKGROUND_ID)
+            .addValue("userId", userId)
             .addValue("language", request.language, Types.VARCHAR)
             .addValue("limit", request.size.toLong() + 1)
         val conditions = mutableListOf(IS_VISIBLE)
-        (request.itemTypeId ?: request.itemType)?.let {
+        typeId?.let {
             conditions += "i.item_type_id = :typeId"
             params.addValue("typeId", it)
         }
@@ -36,8 +40,11 @@ class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
         val ownership = request.ownership ?: if (request.excludeMyItems) ItemOwnership.UNOWNED else ItemOwnership.ALL
         when (ownership) {
             ItemOwnership.OWNED -> conditions += IS_OWNED
-            ItemOwnership.UNOWNED -> conditions += "NOT $IS_OWNED"
-            ItemOwnership.ALL -> Unit
+            ItemOwnership.UNOWNED -> {
+                conditions += "NOT $IS_OWNED"
+                if (forDressing) conditions += AVAILABLE_IN_APP
+            }
+            ItemOwnership.ALL -> if (forDressing) conditions += "($AVAILABLE_IN_APP OR $IS_OWNED)"
         }
 
         val order = orderFor(request)
@@ -48,7 +55,7 @@ class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
 
         return jdbc.query(
             """
-            SELECT i.id, i.name, i.file_path, i.unity_file_path, i.point, i.tier, i.is_free,
+            SELECT i.id, i.name, i.file_path, i.unity_file_path, i.point, i.tier, i.is_free, i.purchase_method, i.paid_currency_price,
                    t.id AS type_id, t.name AS type_name,
                    CONCAT(t.catalog_code, i.catalog_no) AS catalog_number,
                    COALESCE(tr.display_name, i.name) AS display_name, tr.description,
@@ -78,6 +85,8 @@ class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
                 tier = ItemTier.valueOf(rs.getString("tier")),
                 catalogNumber = rs.getString("catalog_number"),
                 isFree = rs.getBoolean("is_free"),
+                purchaseMethod = rs.getString("purchase_method")?.let(ItemPurchaseMethod::valueOf),
+                paidCurrencyPrice = rs.getInt("paid_currency_price").takeUnless { rs.wasNull() },
             )
         }
     }
@@ -124,7 +133,7 @@ class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
         val columns = order.joinToString { it.expression }
         val anchor = jdbc.query(
             "SELECT $columns FROM item i WHERE i.id = :cursor AND $IS_VISIBLE",
-            visibilityParams().addValue("cursor", cursor),
+            params.addValue("cursor", cursor),
         ) { rs, _ -> order.indices.map { rs.getLong(it + 1) } }.singleOrNull()
             ?: throw ApiException("Item cursor is no longer valid. Start from the first page.", HttpStatus.BAD_REQUEST)
         anchor.forEachIndexed { index, value -> params.addValue("anchor$index", value) }
@@ -140,11 +149,19 @@ class ItemCatalogRepository(private val jdbc: NamedParameterJdbcTemplate) {
 
     private data class OrderColumn(val expression: String, val direction: SortDirection = SortDirection.ASC)
 
-    private fun visibilityParams() = MapSqlParameterSource("legacy", AvatarAssets.legacy)
+    private fun visibilityParams(includeBackground: Boolean = false) = MapSqlParameterSource("legacy", AvatarAssets.legacy)
+        .addValue("includeBackground", includeBackground)
+        .addValue("backgroundId", ItemType.BACKGROUND_ID)
         .addValue("sproutKeys", AvatarAssets.hiddenKeys.ifEmpty { setOf("") })
 
     private companion object {
-        const val IS_VISIBLE = "i.is_active = 1 AND (:legacy = 0 OR i.name NOT IN (:sproutKeys))"
+        const val IS_VISIBLE = """i.is_active = 1 AND (:legacy = 0 OR i.name NOT IN (:sproutKeys))
+            AND (:includeBackground = 1 OR i.item_type_id <> :backgroundId)"""
+        const val AVAILABLE_IN_APP = """(
+            (i.purchase_method IN ('POINT', 'POINT_OR_PAID_CURRENCY') AND i.point > 0)
+            OR (i.purchase_method IN ('PAID_CURRENCY', 'POINT_OR_PAID_CURRENCY') AND i.paid_currency_price > 0)
+            OR (i.purchase_method IS NULL AND i.is_free = 1 AND i.point = 0)
+        )"""
         const val IS_OWNED = """EXISTS (
             SELECT 1 FROM user_item ui
             WHERE ui.item_id = i.id AND ui.user_id = :userId AND ui.is_enabled = 1 AND ui.is_expired = 0

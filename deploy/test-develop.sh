@@ -86,10 +86,25 @@ grep -Fq -- "--mount type=bind,source=$root/app-dev/google,target=/run/runtaeho-
 grep -Fq -- "--mount type=bind,source=$root/app-dev/apple,target=/run/runtaeho-apple,readonly" "$root/log"
 [[ $(cat "$root/app-dev/worker/active") == blue ]]
 [[ "$root/sites-enabled/default" -ef "$site" ]]
+if grep -Fq 'runtaeho-billing' "$root/log"; then exit 1; fi
+mkdir -p "$root/app-dev/billing/config"
+ln -s ../google "$root/app-dev/billing/keys"
+echo synthetic-secret > "$root/app-dev/billing/config/encryption-key"
+reject deploy
+unlink "$root/app-dev/billing/keys"
+mkdir "$root/app-dev/billing/keys"
+mv "$root/app-dev/billing/config/encryption-key" "$root/absent"
+reject deploy
+mv "$root/absent" "$root/app-dev/billing/config/encryption-key"
 UNHEALTHY=1 reject deploy
 INVALID=1 reject deploy
 [[ $(cat "$root/live") == blue && $(cat "$root/app-dev/worker/active") == blue ]]
 deploy
+grep -Fq -- "--mount type=bind,source=$root/app-dev/billing/config,target=/run/runtaeho-config/billing,readonly" "$root/log"
+grep -Fq -- "--mount type=bind,source=$root/app-dev/billing/keys,target=/run/runtaeho-billing,readonly" "$root/log"
+grep -Fq 'SPRING_CONFIG_IMPORT=configtree:/run/runtaeho-config/' "$root/log"
+grep -Fq 'BILLING_APPID=com.runtaeho.runtaeho.dev' "$root/log"
+if grep -Fq 'synthetic-secret' "$root/log"; then exit 1; fi
 [[ $(cat "$root/live") == green && $(cat "$root/app-dev/worker/active") == green ]]
 deploy
 [[ $(cat "$root/live") == blue && $(cat "$root/app-dev/worker/active") == blue ]]

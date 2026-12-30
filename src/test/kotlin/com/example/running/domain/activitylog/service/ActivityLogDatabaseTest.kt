@@ -90,7 +90,7 @@ class ActivityLogDatabaseTest @Autowired constructor(
         open fun finish(update: RunningRecordUpdateDto) = update.runningRecordId
 
         @RecordActivityLog(ActivityLogType.ITEM_PURCHASE)
-        open fun purchase(userId: Long) = Unit
+        open fun purchase(userId: Long, charged: Boolean) = charged
 
         @RecordActivityLog(ActivityLogType.ITEM_EQUIP)
         open fun equip(userId: Long, avatarId: Long, itemIds: List<Long>) = Unit
@@ -130,7 +130,8 @@ class ActivityLogDatabaseTest @Autowired constructor(
         val record = serverActivity.start(MEMBER)
         serverActivity.finish(RunningRecordUpdateDto(MEMBER, record.id))
         serverActivity.finish(RunningRecordUpdateDto(MEMBER, record.id))
-        serverActivity.purchase(MEMBER)
+        serverActivity.purchase(MEMBER, charged = false)
+        serverActivity.purchase(MEMBER, charged = true)
         serverActivity.equip(MEMBER, 5, emptyList())
         serverActivity.equip(MEMBER, 5, listOf(11))
         assertEquals(listOf("RUN_START", "RUN_FINISH", "ITEM_PURCHASE", "ITEM_EQUIP"),

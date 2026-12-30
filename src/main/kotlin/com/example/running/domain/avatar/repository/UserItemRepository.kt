@@ -7,11 +7,12 @@ import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
-interface UserItemRepository: JpaRepository<UserItem, Long>, QUserItemRepository {
-}
+interface UserItemRepository: JpaRepository<UserItem, Long>, QUserItemRepository
+
 interface QUserItemRepository {
     fun findAllItemIdByUserIdAndItemIds(userId: Long, itemIds: List<Long>): List<Long>
     fun findOwnedItems(userId: Long, itemIds: List<Long>): List<UserItem>
+    fun findPermanentItemIds(userId: Long, itemIds: List<Long>): Set<Long>
 }
 
 
@@ -29,8 +30,16 @@ class QUserItemRepositoryImpl(private val queryFactory: JPAQueryFactory): QUserI
         return queryFactory.selectFrom(userItem)
             .innerJoin(userItem.item).fetchJoin()
             .where(ownedItems(userId, itemIds))
-            .fetch()
+            // 같은 아이템은 영구 보유, 만료가 늦은 기간제 순으로 하나만 착용한다.
+            .orderBy(userItem.expireDateTime.desc().nullsFirst(), userItem.id.asc())
+            .fetch().distinctBy { it.item.id }
     }
+
+    override fun findPermanentItemIds(userId: Long, itemIds: List<Long>): Set<Long> =
+        queryFactory.select(userItem.item.id)
+            .from(userItem)
+            .where(ownedItems(userId, itemIds), userItem.expireDateTime.isNull)
+            .fetch().toSet()
 
     private fun ownedItems(userId: Long, itemIds: List<Long>) =
         userItem.user.id.eq(userId)

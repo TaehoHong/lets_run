@@ -1,5 +1,6 @@
 package com.example.running.domain.avatar.entity
 
+import com.example.running.domain.avatar.enums.ItemPurchaseMethod
 import com.example.running.domain.common.entity.CreatedDatetime
 import jakarta.persistence.*
 
@@ -29,4 +30,13 @@ class Item(
     @Column(name = "is_active", nullable = false, columnDefinition = "TINYINT(1)")
     val active: Boolean = true,
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "purchase_method", length = 24)
+    val purchaseMethod: ItemPurchaseMethod? = null,
+
+    @Column(name = "paid_currency_price", columnDefinition = "INT UNSIGNED")
+    val paidCurrencyPrice: Int? = null,
+
+    @Column(name = "is_free", nullable = false, columnDefinition = "TINYINT(1)")
+    val isFree: Boolean = false,
 ): CreatedDatetime()

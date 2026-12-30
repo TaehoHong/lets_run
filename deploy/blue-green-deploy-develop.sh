@@ -29,6 +29,21 @@ while IFS= read -r line || [[ -n "$line" ]]; do
         *) echo 'Unexpected develop environment setting' >&2; exit 1 ;;
     esac
 done < .env.develop
+config_args=(--env-file .env.develop)
+if [[ -e billing || -L billing ]]; then
+    for dir in billing billing/config billing/keys; do
+        [[ -d "$dir" && ! -L "$dir" ]] || { echo "Invalid billing directory" >&2; exit 1; }
+    done
+    [[ -f billing/config/encryption-key && -s billing/config/encryption-key && ! -L billing/config/encryption-key ]] ||
+        { echo "Missing billing encryption key" >&2; exit 1; }
+    # Only billing.* is imported. Provider keys remain files outside the Spring config tree.
+    config_args+=(
+        --mount "type=bind,source=$APP_DIR/billing/config,target=/run/runtaeho-config/billing,readonly"
+        --mount "type=bind,source=$APP_DIR/billing/keys,target=/run/runtaeho-billing,readonly"
+        -e SPRING_CONFIG_IMPORT=configtree:/run/runtaeho-config/
+        -e BILLING_APPID=com.runtaeho.runtaeho.dev
+    )
+fi
 network=$(cat network)
 [[ $network =~ ^[a-zA-Z0-9_.-]+$ ]]
 stage=$(mktemp -d "$APP_DIR/.build.XXXXXXXX")
@@ -82,7 +97,7 @@ docker build --build-arg JAR_FILE=app.jar -t "$image" "$stage"
 docker rm -f "$next_container" >/dev/null 2>&1 || true
 docker run -d --restart unless-stopped --name "$next_container" \
     --network "$network" -p "127.0.0.1:$port:8080" --memory 768m --cpus 1 \
-    --log-opt max-size=10m --log-opt max-file=3 --env-file .env.develop \
+    --log-opt max-size=10m --log-opt max-file=3 "${config_args[@]}" \
     -e SERVER_NAME=running-backend-develop -e SERVER_TYPE="$next" -e SPRING_PROFILES_ACTIVE=develop \
     --mount "type=bind,source=$APP_DIR/google,target=/run/runtaeho-google,readonly" \
     --mount "type=bind,source=$APP_DIR/apple,target=/run/runtaeho-apple,readonly" \

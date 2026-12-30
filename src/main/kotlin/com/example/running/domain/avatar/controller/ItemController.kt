@@ -20,7 +20,7 @@ class ItemController(
     fun getItems(@ModelAttribute itemSearchRequest: ItemSearchRequest): CursorResult<ItemSearchResponse> {
 
         return authenticateWithUser { userId ->
-            itemService.getItemDtoPage(userId, itemSearchRequest)
+            itemService.getDressingItemPage(userId, itemSearchRequest)
                 .of { ItemSearchResponse(it) }
         }
     }

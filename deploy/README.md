@@ -10,6 +10,40 @@
 
 기존 개발 Blue `9f619e2`는 V1.17.0만 정상으로 보므로 개발 DB 변경 직후 503을 반환한다. DB를 변경할 때 다음 배포를 함께 준비한다. 해당 이미지에서만 기존 경로의 색상과 503 본문을 함께 확인해 교체할 수 있다. 새 컨테이너는 항상 정상 판정을 받아야 한다. 개발 서버에서 기동에 85초가 걸린 사례가 있어 2초 간격으로 최대 75회 대기한다. 전환 실패로 기존 경로를 복원해도 이 버전의 503은 유지될 수 있다.
 
+## 인앱결제
+
+서버는 스토어 인증 자료 등록 여부와 관계없이 [V1.21.0 인앱결제](../src/main/resources/db/migration/V1.21.0__create_in_app_purchase.sql)까지의 성공 이력이 필요하다. 개발 앱 `com.runtaeho.runtaeho.dev`만 App Store와 Google Play에 상품 8개씩 매핑한다. 운영 앱의 매핑은 없다. 서버의 상품 데이터나 Xcode 로컬 설정으로 실제 스토어 상품이 등록되지는 않는다. 두 콘솔의 한국 가격과 유형을 아래 표와 대조한 후 테스트 결제를 진행한다.
+
+| 개발 SKU | 유형 | 한국 가격 | 지급 |
+| --- | --- | ---: | --- |
+| `star_30` | 소모성 | 3,000원 | 별 30개 |
+| `star_120` | 소모성 | 9,900원 | 별 120개 |
+| `star_270` | 소모성 | 19,800원 | 별 270개 |
+| `star_810` | 소모성 | 54,000원 | 별 810개 |
+| `background_han_night` | 비소모성 | 3,000원 | 한강 야경 |
+| `ad_removal` | 비소모성 | 3,900원 | 배너 광고 영구 제거 |
+| `supporter_pack` | 비소모성 | 9,900원 | 황금 새싹 상의·하의·신발과 배너 광고 영구 제거 |
+| `supporter_pack_upgrade` | 비소모성 | 6,000원 | 광고 제거 단품 보유자에게 황금 새싹 의상 3종 추가 |
+
+한 계정에는 일반 팩과 차액 상품 중 한 가지 경로만 제시한다. 충전량은 `product.paid_currency_amount`, 의상과 배경은 `product_item`에서 확인한다. 판매 중단 시 기존 거래의 복원·환불에 필요한 매핑을 보존하고 `is_enabled`를 끈다.
+
+[PaymentProperties](../src/main/kotlin/com/example/running/domain/payment/config/PaymentProperties.kt)의 설정은 서버 외부에서 주입한다. 스토어 인증 파일과 암호화 키를 저장소나 JAR에 넣지 않는다.
+
+- `billing.app-id`는 앱 프로필의 번들 ID·패키지명이다. `develop`은 Apple Sandbox와 Play 테스트 구매, `production`은 운영 거래만 허용한다. 두 환경의 DB와 키를 분리한다.
+- `billing.encryption-key`는 전용 32바이트 키의 Base64 값이다. 기존 거래와 미처리 알림을 복호화할 수 있어야 하므로 키 교체 전에 재암호화와 복구를 검증한다.
+- `billing.apple` 아래에 `issuer-id`, `key-id`, `signing-key-path`, `root-certificate-paths`(Apple 루트 인증서 경로 목록), 운영용 숫자 `app-apple-id`를 지정한다. `billing.google` 아래에 Android Publisher 서비스 계정의 `credentials-path`, Pub/Sub 푸시의 `audience`, `service-account-email`, `topic`, `subscription`을 지정한다. 토픽과 구독은 프로젝트를 포함한 전체 이름이다.
+- 결제 전용 활성화 설정은 없다. 서버는 인증 자료 없이도 기동한다. 기동 시 앱 ID와 암호화 키를 확인하고 Apple·Google SDK로 인증 파일을 읽어 각 스토어의 사용 가능 여부를 판단한다. 파일이 비어 있거나 SDK가 읽을 수 없으면 해당 스토어의 판매 목록·거래 검증·재처리를 제외한다. 원격 권한과 실제 상품 연결은 별도 확인이 필요하다. Google 알림은 수신 시 Pub/Sub 정보도 검사한다. 판매 중단 시에는 `product` 또는 `store_product`의 `is_enabled`를 닫고 승인·복구·환불 경로와 거래 이력을 유지한다. 이미 지급한 SKU를 다른 상품에 다시 연결하지 않는다.
+
+### 개발 결제 인증 파일
+
+Actions는 JAR만 전송한다. 첫 연결 전에 개발 호스트의 `/home/taeho/app-dev/blue-green-deploy.sh`를 [개발 전환 스크립트](blue-green-deploy-develop.sh)와 대조해 갱신한다. 같은 폴더에 `billing/`이 없으면 결제 없이 기동한다. 결제를 연결할 때는 아래 두 디렉터리를 실제 경로로 준비한다. 디렉터리는 0700, 파일은 0600으로 보호하고 컨테이너에서 읽을 수 있게 한다.
+
+- `billing/config/`는 Spring의 `billing` 설정으로 읽는다. 파일 하나에 값 하나를 저장한다. 필수 파일은 `encryption-key`다. 앱 ID는 개발 전환 스크립트에서 `com.runtaeho.runtaeho.dev`로 고정한다.
+- `billing/keys/`에는 결제용 개인 키, 인증서, 서비스 계정 파일을 둔다. 컨테이너 안에서는 `/run/runtaeho-billing/`으로 읽는다. 로그인용 키나 스토어 배포용 키를 복사하지 않는다.
+- Apple은 `billing/config/`에 `apple.issuer-id`, `apple.key-id`, `apple.signing-key-path`, `apple.root-certificate-paths`를 둔다. 키와 인증서 경로는 컨테이너 기준이며 인증서가 여러 개면 쉼표로 구분한다. Google은 `google.credentials-path`와 알림에 사용할 `google.audience`, `google.service-account-email`, `google.topic`, `google.subscription`을 둔다.
+
+두 디렉터리는 읽기 전용으로 연결한다. 배포 후 개발 앱의 로그인 계정으로 `GET /api/v1/billing/me`를 호출해 판매 대상 SKU를 확인하고, 각 스토어에서 가격을 조회한 뒤 테스트 구매와 지급까지 확인한다.
+
 ## develop 전용 배포
 
 `main`을 `develop`에 병합하고 푸시한 뒤 배포한다. 개발은 [backend-develop.yml](../.github/workflows/backend-develop.yml)을 기본 브랜치와 `develop`에 등록한 다음 **Run workflow → develop**을 사용한다. `./deploy/deploy-dev.sh`도 동일한 워크플로를 호출한다. 이 스크립트가 로컬 파일을 전송하지 않는다.
