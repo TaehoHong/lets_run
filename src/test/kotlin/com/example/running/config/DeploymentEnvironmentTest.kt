@@ -7,6 +7,7 @@ import org.springframework.core.io.ClassPathResource
 import org.springframework.mock.env.MockEnvironment
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -39,7 +40,7 @@ class DeploymentEnvironmentTest {
         }
         for ((key, bad) in mapOf(
             "DB_USER" to "root", "spring.datasource.url" to "jdbc:mariadb://test.invalid:3306/running",
-            "spring.flyway.enabled" to "true", "spring.datasource.hikari.jdbc-url" to "jdbc:unexpected",
+            "spring.datasource.hikari.jdbc-url" to "jdbc:unexpected",
             "credentials.file-path.google" to "credentials/GoogleCredential.json",
             "credentials.file-path.apple" to "credentials/AppleCredential.json",
             "GARMIN_ENABLED" to "true", "GARMIN_CLIENT_SECRET" to "test",
@@ -47,6 +48,22 @@ class DeploymentEnvironmentTest {
         )) {
             assertFailsWith<IllegalArgumentException>(key) {
                 DeploymentEnvironment.validate(configured("develop").withProperty(key, bad))
+            }
+        }
+    }
+
+    @Test
+    fun `both profiles require Flyway on the application database and keep Hibernate DDL disabled`() {
+        for (profile in listOf("develop", "production")) {
+            assertEquals("true", configured(profile).getProperty("spring.flyway.enabled"))
+            for ((key, value) in mapOf(
+                "spring.flyway.enabled" to "false",
+                "spring.flyway.url" to "jdbc:mariadb://test.invalid:3306/other",
+                "spring.jpa.hibernate.ddl-auto" to "update",
+            )) {
+                assertFailsWith<IllegalArgumentException>("$profile: $key") {
+                    DeploymentEnvironment.validate(configured(profile).withProperty(key, value))
+                }
             }
         }
     }

@@ -4,9 +4,9 @@
 
 ## 배포 전 DB 확인
 
-1.1.0부터 두 프로파일 모두 Flyway 자동 적용과 Hibernate DDL을 끈다. 운영은 `running`, 개발은 `running_dev`를 각자의 계정으로 사용한다. DB를 먼저 백업하고 각 환경별로 승인된 변경만 적용한다. 1.1.0에는 [주간 목표](../src/main/resources/db/migration/V1.18.0__add_weekly_goal.sql)와 [업적·칭호](../src/main/resources/db/migration/V1.19.0__seed_achievements.sql)가 필요하다. V1.19 적용 전 기존 분류·업적·칭호와의 중복을 확인한다. 운영 데이터가 있는 DB에서 실패한 DDL을 그대로 재실행하지 않는다.
+개발(`running_dev`)과 운영(`running`) 모두 기동 시 Flyway가 이력을 검증하고 JAR의 `db/migration/`에서 미적용 버전을 순서대로 실행한다. Hibernate DDL은 `none`으로 유지한다. 배포 전 대상 DB를 백업하고 변경 SQL과 실행 계정의 권한, 이전 서버와의 호환성을 확인한다. V1.19 적용 전 기존 분류·업적·칭호와의 중복을 확인한다. 운영 데이터가 있는 DB에서 실패한 DDL을 그대로 재실행하지 않는다.
 
-[기동 및 상태 검사](../src/main/kotlin/com/example/running/common/HealthyCheckController.kt)는 실제 스키마·계정과 JAR에 든 모든 버전의 성공 이력을 확인한다. 하나라도 빠졌거나 실패 이력이 있으면 기동을 거부한다. 구버전과 호환되는 후속 이행을 위해 추가 성공 이력은 허용한다. 전환 전 Flyway validate로 체크섬을 별도 검증한다.
+Flyway가 완료된 뒤 [기동 및 상태 검사](../src/main/kotlin/com/example/running/common/HealthyCheckController.kt)가 실제 스키마·계정과 JAR에 든 모든 버전의 성공 이력을 확인한다. 하나라도 빠졌거나 실패 이력이 있으면 기동을 거부한다. 구버전과 호환되는 후속 이행을 위해 추가 성공 이력은 허용한다.
 
 기존 개발 Blue `9f619e2`는 V1.17.0만 정상으로 보므로 개발 DB 변경 직후 503을 반환한다. DB를 변경할 때 다음 배포를 함께 준비한다. 해당 이미지에서만 기존 경로의 색상과 503 본문을 함께 확인해 교체할 수 있다. 새 컨테이너는 항상 정상 판정을 받아야 한다. 개발 서버에서 기동에 85초가 걸린 사례가 있어 2초 간격으로 최대 75회 대기한다. 전환 실패로 기존 경로를 복원해도 이 버전의 503은 유지될 수 있다.
 
@@ -50,7 +50,7 @@ Actions는 JAR만 전송한다. 첫 연결 전에 개발 호스트의 `/home/tae
 
 1. GitHub Environment `develop`은 `develop` 브랜치만 허용한다. `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER`, `DEPLOY_KNOWN_HOSTS`와 `DEVELOP_DEPLOY_KEY`를 환경 시크릿에 등록한다. 호스트 키는 `runtaeho-develop` 별칭으로 고정한다. 전용 계정의 공개 키는 `restrict,command="/usr/local/sbin/runtaeho-develop-ssh"`로 [허용 명령](develop-ssh-command.sh)을 강제한다.
 2. 호스트 관리자가 `/home/taeho/app-dev`에 Dockerfile, [개발 전환 스크립트](blue-green-deploy-develop.sh)를 `blue-green-deploy.sh`라는 이름으로 설치한다. `network` 파일에는 Docker 네트워크 이름 한 줄을 둔다. `worker/`는 컨테이너가 읽을 수 있어야 한다. 스크립트와 모든 상위 경로는 업로드 계정이 교체할 수 없게 보호한다. 해당 사용자는 고정된 스크립트의 실행 권한만 가지고 Docker 소켓, 운영 파일, 임의 관리자 명령 권한을 갖지 않는다.
-3. [환경 변수 예시](../.env.develop.example)로 전용 `.env.develop`을 만들고 권한을 0600으로 제한한다. 개발 DB 사용자 `running_develop`은 `running_dev`에서만 일반 데이터 접근을 허용한다. 승인된 이행을 먼저 완료한다. 일반 기동에서는 Flyway와 Hibernate 자동 변경을 끈다. 운영 JWT 및 Garmin 키를 복제하지 않는다.
+3. [환경 변수 예시](../.env.develop.example)로 전용 `.env.develop`을 만들고 권한을 0600으로 제한한다. 개발 DB 사용자 `running_develop`의 접근 범위는 `running_dev`로 제한한다. Flyway도 이 계정을 사용한다. 일반 데이터 권한 외에 `CREATE`, `ALTER`, `INDEX`가 있다. 테이블 삭제·이름 변경 등 추가 권한이 필요한 SQL은 배포 전에 확인한다. 운영 JWT 및 Garmin 키를 복제하지 않는다.
    개발 Apple 로그인은 호스트의 `/home/taeho/app-dev/apple/`(0700)에 `AppleCredential.json`과 `AppleOAuthPrivateKey.p8`(각 0600)을 둔다. JSON에 `teamId`, `keyId`, `clientId`(`com.runtaeho.runtaeho.dev`), `privateKeyPath`(`file:/run/runtaeho-apple/AppleOAuthPrivateKey.p8`)를 설정한다. 배포 시 이 디렉터리만 읽기 전용으로 연결한다. 파일을 이미지나 JAR에 넣지 않는다. 서명에 실패하면 새 컨테이너로 전환하지 않는다.
    Google은 `RunTaeho-Backend-Dev` 웹 클라이언트의 `web.client_id`와 `web.client_secret`만 각각 `clientId`, `clientSecret`으로 변환해 `/home/taeho/app-dev/google/GoogleCredential.json`(디렉터리 0700, 파일 0600)에 둔다. `/run/runtaeho-google`에 읽기 전용으로 연결한다. 개발 앱과 서버의 공개 ID를 함께 변경하며 운영 파일은 사용하지 않는다.
 4. [개발 사이트](nginx/runtaeho-develop.conf.example)를 `/etc/nginx/sites-available/runtaeho-develop`에 보호한다. [접근 목록](nginx/runtaeho-develop-access.conf.example)은 `/etc/nginx/snippets/runtaeho-develop-access.conf`로 설치하고 승인된 테스트 주소만 추가한다. 기본은 localhost 전용이다. 외부는 12653 HTTPS, 내부는 12652·12654다. 개발 Garmin은 비활성화한다. 인증된 연결 상태 조회를 제외한 Garmin 경로는 프록시에서 차단한다.

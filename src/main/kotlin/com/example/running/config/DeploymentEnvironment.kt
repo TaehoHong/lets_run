@@ -18,7 +18,7 @@ internal object DeploymentEnvironment {
         require(username.isNotBlank() && username == env.getRequiredProperty("DB_USER"))
         require((username == "running_develop") == develop && !username.equals("root", true))
         require(env.getRequiredProperty("spring.datasource.password").isNotBlank())
-        require(env.getRequiredProperty("spring.flyway.enabled") == "false" &&
+        require(env.getRequiredProperty("spring.flyway.enabled") == "true" &&
             env.getRequiredProperty("spring.jpa.hibernate.ddl-auto") == "none")
         require(listOf("spring.flyway.url", "spring.datasource.jndi-name", "spring.datasource.hikari.jdbc-url",
             "spring.datasource.hikari.username", "spring.datasource.hikari.data-source-class-name",

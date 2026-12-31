@@ -2,6 +2,7 @@ package com.example.running.common
 
 import jakarta.annotation.PostConstruct
 import org.springframework.beans.factory.annotation.Value
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController
 import javax.sql.DataSource
 
 @RestController
+@DependsOnDatabaseInitialization
 class HealthyCheckController(
     @Value("\${server.name}")
     private val serverName: String,

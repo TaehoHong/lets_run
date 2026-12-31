@@ -17,7 +17,7 @@ spring:
     driver-class-name: org.mariadb.jdbc.Driver
 
   flyway:
-    enabled: false
+    enabled: true
   jpa:
     hibernate:
       ddl-auto: none
