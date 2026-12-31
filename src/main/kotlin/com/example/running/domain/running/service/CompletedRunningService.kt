@@ -58,13 +58,13 @@ class CompletedRunningService(
             minHeartRate = 0, maxHeartRate = 0, orderIndex = 0,
             startDateTime = start, endDateTime = end, gpsPoints = request.gpsPoints,
         )) }
-        items.save(userId, record.id, segments, receivedAt)
-        endService.end(RunningRecordUpdateDto(
+        items.saveItems(record, segments, receivedAt, newRecord = true)
+        endService.endLockedRecord(RunningRecordUpdateDto(
             userId = userId, runningRecordId = record.id,
             distance = request.distance, durationSec = request.durationSec,
             cadence = request.cadence.toShort(), heartRate = request.heartRate.toShort(),
             calorie = request.calorie, endDatetime = end,
-        ), receivedAt)
+        ), record, receivedAt)
         return CompletedRunningResponse(request.sessionId, record.id,
             if (record.acceptanceStatus == com.example.running.domain.running.enums.RunningAcceptanceStatus.DUPLICATE) "DUPLICATE" else "CREATED")
     }

@@ -155,6 +155,26 @@ class LeagueSessionDatabaseTest @Autowired constructor(
     }
 
     @Test
+    @Transactional
+    fun `a tier change after joining does not split this week's distance across sessions`() {
+        val runner = User(0).also(em::persist)
+        val now = OffsetDateTime.now(ZoneOffset.UTC)
+        val joined = league.joinLeague(runner.id)
+        jdbc.update("UPDATE user_league_info SET current_tier_id=? WHERE user_id=?", LeagueTierType.SILVER.id, runner.id)
+        em.persist(RunningRecord(user = runner, distance = 1000, durationSec = 360,
+            startDatetime = now.minusMinutes(6), endDatetime = now).apply {
+            finishAcceptance(RunningAcceptanceStatus.ACCEPTED, true)
+        })
+        em.flush()
+        em.clear()
+
+        assertTrue(league.raiseCurrentLeagueDistance(runner.id))
+        assertEquals(listOf(joined.id), jdbc.queryForList(
+            "SELECT id FROM league_participant WHERE user_id=?", Long::class.java, runner.id))
+        assertEquals(1000L, league.getCurrentLeague(runner.id)?.myDistance)
+    }
+
+    @Test
     fun `first join and first distance in an existing session share one profile and participant`() {
         val runner = User(0)
         val end = OffsetDateTime.now(ZoneOffset.UTC).withNano(0)

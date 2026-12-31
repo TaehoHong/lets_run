@@ -26,6 +26,8 @@ import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.repository.UserRepository
 import com.example.running.domain.user.service.UserAccountService
 import com.example.running.domain.user.service.UserService
+import com.example.running.domain.payment.service.PaymentAccountService
+import com.example.running.exception.ApiError
 import com.example.running.exception.ApiException
 import jakarta.persistence.EntityManager
 import jakarta.persistence.PersistenceContext
@@ -76,6 +78,7 @@ class FollowDatabaseTest @Autowired constructor(
         @Bean fun relationships(jdbc: NamedParameterJdbcTemplate) = spy(FollowRepository(jdbc))
         @Bean fun rankChanges() = mock(LeagueRankChangeService::class.java)
         @Bean fun userAccounts() = mock(UserAccountService::class.java)
+        @Bean fun paymentAccounts() = mock(PaymentAccountService::class.java)
         @Bean fun tokens() = mock(OAuthTokenService::class.java)
         @Bean fun apple() = mock(AppleTokenRevokeService::class.java)
         @Bean fun notifications() = mock(NotificationService::class.java)
@@ -89,6 +92,14 @@ class FollowDatabaseTest @Autowired constructor(
 
     @PersistenceContext private lateinit var em: EntityManager
     private val ids = mutableListOf<Long>()
+
+    @Test
+    fun `an issued code does not make a disabled profile readable`() {
+        val owner = runner("Disabled profile")
+        follow.getMe(owner)
+        jdbc.update("UPDATE user SET is_enabled = FALSE WHERE id = ?", owner)
+        assertEquals(ApiError.NOT_FOUND_USER.status, assertFailsWith<ApiException> { follow.getMe(owner) }.status)
+    }
 
     @Test
     fun `parallel first reads give the same private code and lookups normalize its exact spelling`() {

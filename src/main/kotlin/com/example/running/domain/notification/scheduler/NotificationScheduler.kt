@@ -44,9 +44,8 @@ class NotificationScheduler(
 
     @Scheduled(fixedDelay = 1000, scheduler = "notificationTaskScheduler")
     fun pushes() {
-        val now = Instant.now()
-        queue.recoverExpired(now)
-        safely("push") { worker.process(queue.candidates(now)) }
+        queue.recoverExpired()
+        safely("push") { worker.process(queue.candidates(Instant.now())) }
     }
 
     @Scheduled(fixedDelay = 60000, scheduler = "notificationTaskScheduler")

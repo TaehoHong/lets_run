@@ -29,7 +29,7 @@ class RunningImportRewardCutoffTest {
     private val configurations = mock(UserConfigurationService::class.java)
     private val points = mock(UserPointService::class.java)
     private val validation = RunningValidationService()
-    private val acceptance = RunningAcceptanceService(records, items, configurations, points,
+    private val acceptance = RunningAcceptanceService(records, items, points,
         mock(LeagueService::class.java), mock(NotificationService::class.java),
         mock(RunningRecordService::class.java), validation)
     private val service = RunningImportService(records, items, configurations, acceptance, validation, mock(RunningRecordService::class.java), mock(NotificationService::class.java))
@@ -85,6 +85,7 @@ class RunningImportRewardCutoffTest {
         ), cutoff.plusHours(6).toInstant())
 
         assertEquals(40, response.awardedPoint)
+        verify(configurations).getOrCreateForUpdate(7)
         assertTrue(stored.getValue("newer").pointEligible)
         assertTrue(stored.getValue("older").pointEligible)
         assertEquals(cutoff, configuration.healthImportRewardCutoffAt)

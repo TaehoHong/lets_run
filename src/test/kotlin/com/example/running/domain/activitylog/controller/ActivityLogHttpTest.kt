@@ -13,6 +13,7 @@ import com.example.running.security.filter.AuthenticationFilter
 import com.example.running.security.service.CustomAccessDeniedHandler
 import com.example.running.security.service.JwtAuthenticationEntryPoint
 import com.example.running.security.service.TokenService
+import io.jsonwebtoken.Jwts
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import jakarta.servlet.Filter
 import org.junit.jupiter.api.Test
@@ -48,10 +49,9 @@ class ActivityLogHttpTest {
         @Bean fun mapper() = jacksonObjectMapper()
         @Bean fun writer() = mock(ActivityLogService::class.java)
         @Bean fun tokens() = mock(TokenService::class.java).apply {
-            `when`(verify("Bearer fixture")).thenReturn(true)
-            `when`(getId("fixture")).thenReturn("17")
-            `when`(getEmail("fixture")).thenReturn("fixture")
-            `when`(getAuthorityType("fixture")).thenReturn(AuthorityType.USER)
+            `when`(verify("Bearer fixture")).thenReturn(
+                Jwts.claims().id("17").subject("fixture").add("role", AuthorityType.USER.role).build()
+            )
         }
     }
 

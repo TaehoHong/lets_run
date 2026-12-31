@@ -13,7 +13,7 @@ class OAuthToken(
     val userAccount: UserAccount,
 
     @Column(name = "refresh_token", nullable = true, columnDefinition = "VARCHAR(512)")
-    var refreshToken: String? = null,
+    val refreshToken: String? = null,
 
 ) : BaseDatetime() {
 
@@ -21,8 +21,4 @@ class OAuthToken(
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id", nullable = false, columnDefinition = "BIGINT UNSIGNED")
     val id: Long = 0
-
-    fun updateRefreshToken(refreshToken: String?) {
-        this.refreshToken = refreshToken
-    }
 }

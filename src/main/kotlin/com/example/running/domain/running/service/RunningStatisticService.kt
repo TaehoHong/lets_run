@@ -23,7 +23,7 @@ class RunningStatisticService(
     ): RunningStatistics {
 
         return RunningStatistics(
-            runningRecordRepository.getAllByUserIdAndStartDatetimeBetween(
+            runningRecordRepository.findStatisticRows(
                 userId,
                 OffsetDateTime.of(startDateTime, ZoneOffset.UTC),
                 OffsetDateTime.of(endDateTime, ZoneOffset.UTC),

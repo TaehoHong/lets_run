@@ -3,8 +3,10 @@ package com.example.running.domain.notification.service
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.example.running.domain.common.enums.AuthorityType
 import com.example.running.security.filter.AuthenticationFilter
 import com.example.running.security.service.TokenService
+import com.example.running.security.vo.AuthenticationVo
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import jakarta.servlet.FilterChain
 import org.junit.jupiter.api.AfterEach
@@ -21,6 +23,26 @@ import kotlin.test.assertNull
 class NotificationAuthenticationTest {
     @AfterEach
     fun clear() = SecurityContextHolder.clearContext()
+
+    @Test
+    fun `one verified token supplies the member subject and role`() {
+        val tokens = spy(TokenService("synthetic-filter-test"))
+        val token = tokens.generateTokens(7, "runner", true, AuthorityType.USER).accessToken
+        clearInvocations(tokens)
+        val request = MockHttpServletRequest("GET", "/api/v1/notifications").apply {
+            addHeader("Authorization", "Bearer $token")
+        }
+        val chain = mock(FilterChain::class.java)
+        val response = MockHttpServletResponse()
+        AuthenticationFilter(tokens, jacksonObjectMapper()).doFilter(request, response, chain)
+        verify(tokens).verify("Bearer $token")
+        verifyNoMoreInteractions(tokens)
+        verify(chain).doFilter(request, response)
+        val authentication = SecurityContextHolder.getContext().authentication
+        assertEquals(AuthenticationVo(7), authentication.details)
+        assertEquals("runner", authentication.name)
+        assertEquals(AuthorityType.USER.role, authentication.authorities.single().authority)
+    }
 
     @Test
     fun `invalid credentials cannot continue to notification or admin controllers`() {

@@ -34,7 +34,7 @@ class UserAccountHttpTest {
         val users = mock(UserRepository::class.java)
         val tokens = mock(OAuthTokenService::class.java)
         val oauth = mock(OAuthService::class.java)
-        `when`(users.findByIdForUpdate(7)).thenReturn(User(7))
+        `when`(users.findActiveByIdForShare(7)).thenReturn(User(7))
         `when`(accounts.existsByEmailAndIsDeletedFalse("taken@example.test")).thenReturn(true)
         `when`(oauth.getOAuthLoginResult(AccountTypeName.APPLE, "example")).thenReturn(
             OAuthLoginResultDto(OAuthAccountInfoDto("taken@example.test", null), "new-token"))

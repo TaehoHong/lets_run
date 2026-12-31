@@ -15,9 +15,9 @@ class UserLeagueInfoService(
     private val leagueTierRepository: LeagueTierRepository
 ) {
 
-    @Transactional(readOnly = true)
-    fun getUserLeagueInfo(userId: Long): UserLeagueInfo? {
-        return userLeagueInfoRepository.findByUserId(userId)
+    @Transactional
+    fun getTierForAssignment(userId: Long): LeagueTierType? {
+        return userLeagueInfoRepository.findByUserIdForShare(userId)?.let { LeagueTierType.fromId(it.currentTier.id) }
     }
 
     @Transactional(rollbackFor = [Exception::class])

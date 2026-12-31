@@ -49,12 +49,12 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
             AND next_attempt_datetime <= ? ORDER BY next_attempt_datetime, id LIMIT 100
     """.trimIndent(), { rs, _ -> PushCandidate(rs.getLong(1), rs.getString(2)) }, utc(now))
 
-    fun recoverExpired(now: Instant) {
+    fun recoverExpired() {
         jdbc.update("""
             UPDATE notification_push SET status = IF(provider_ticket_id IS NULL, 'PENDING', 'RECEIPT_PENDING'),
-                lease_token = NULL, locked_until_datetime = NULL, next_attempt_datetime = ?
-            WHERE status = 'SENDING' AND locked_until_datetime <= ?
-        """.trimIndent(), utc(now), utc(now))
+                lease_token = NULL, locked_until_datetime = NULL, next_attempt_datetime = UTC_TIMESTAMP()
+            WHERE status = 'SENDING' AND locked_until_datetime <= UTC_TIMESTAMP()
+        """.trimIndent())
     }
 
     fun claim(candidates: List<PushCandidate>, lease: String, now: Instant) {
@@ -63,13 +63,13 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
         val rows = candidates.joinToString(" UNION ALL ") { "SELECT ? AS id, ? AS expected_status" }
         jdbc.update("""
             UPDATE notification_push p JOIN ($rows) requested ON requested.id = p.id
-            SET p.status = 'SENDING', p.lease_token = ?, p.locked_until_datetime = ?,
+            SET p.status = 'SENDING', p.lease_token = ?, p.locked_until_datetime = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 60 SECOND),
                 p.ticket_created_datetime = CASE WHEN p.provider_ticket_id IS NULL THEN NULL
                     ELSE COALESCE(p.ticket_created_datetime, ?) END
             WHERE p.status = requested.expected_status AND p.status IN ('PENDING', 'RECEIPT_PENDING')
                 AND p.next_attempt_datetime <= ?
         """.trimIndent(), *(candidates.flatMap { listOf(it.id, it.status) } +
-            listOf(lease, utc(now.plusSeconds(60)), utc(now), utc(now))).toTypedArray<Any?>())
+            listOf(lease, utc(now), utc(now))).toTypedArray<Any?>())
     }
 
     fun claimed(ids: List<Long>, lease: String, now: Instant): List<PushJob> {
@@ -89,7 +89,7 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
             LEFT JOIN user_notification_configuration c ON c.user_id = n.user_id
             LEFT JOIN user_running_reminder_state r ON r.user_id = n.user_id
             WHERE p.id IN (${ids.joinToString { "?" }}) AND p.status = 'SENDING'
-                AND p.lease_token = ? AND p.locked_until_datetime > ?
+                AND p.lease_token = ? AND p.locked_until_datetime > UTC_TIMESTAMP()
             ORDER BY p.id
         """.trimIndent(), { rs, _ -> PushJob(rs.getLong("id"), rs.getLong("notification_id"), rs.getLong("user_id"),
             rs.getLong("user_device_id"), rs.getLong("binding_version"), rs.getString("source_key"),
@@ -99,7 +99,7 @@ class NotificationPushRepository(private val jdbc: JdbcTemplate) {
                 rs.getBoolean("league_push_enabled"), rs.getBoolean("reminder_push_enabled"),
                 rs.getBoolean("notice_push_enabled"), rs.getString("timezone")), instant(rs, "anchor_datetime"), instant(rs, "ticket_created_datetime"),
             rs.getString("installation_id")) },
-            *(listOf(utc(now)) + ids + listOf(lease, utc(now))).toTypedArray<Any?>())
+            *(listOf(utc(now)) + ids + lease).toTypedArray<Any?>())
     }
 
     fun beginDelivery(jobs: List<PushJob>, lease: String, deliveryLease: String): Set<Long> {

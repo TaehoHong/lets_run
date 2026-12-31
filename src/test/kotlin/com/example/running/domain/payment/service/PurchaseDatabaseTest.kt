@@ -686,6 +686,19 @@ class PurchaseDatabaseTest @Autowired constructor(
     }
 
     @Test
+    fun `a second verification cannot take over an outstanding acknowledgement`() {
+        val first = apply(GRANTED)
+        val replay = apply(GRANTED)
+        assertTrue(first.needsAcknowledgement)
+        assertFalse(replay.needsAcknowledgement)
+        assertEquals(first.version, replay.version)
+
+        ledger.markAcknowledged(first)
+        assertNotNull(purchases.findByKeyHash(GOOGLE_PLAY, cipher.hash(token))!!.acknowledgedDatetime)
+        assertEquals(1L, owned())
+    }
+
+    @Test
     fun `server notifications are deduplicated retried and approved outside the grant transaction`() {
         val event = StoreEvent(GOOGLE_PLAY, sku, "1", "ONE_TIME_PRODUCT", Instant.now(), token)
         inbox.receive(event)
@@ -735,6 +748,15 @@ class PurchaseDatabaseTest @Autowired constructor(
 
             jdbc.update("UPDATE billing_webhook_inbox SET next_retry_datetime = UTC_TIMESTAMP(3) WHERE event_scope = ?", sku)
             job.processNotifications()
+            events.list.clear()
+            job.reportProcessingDelays()
+            assertTrue(events.list.any { "pendingAcknowledgements=1" in it.formattedMessage })
+            assertTrue(events.list.none { "failedWebhooks" in it.formattedMessage })
+            verify(google, never()).acknowledge(sku, token)
+
+            jdbc.update("UPDATE billing_purchase SET next_retry_datetime = UTC_TIMESTAMP(3) WHERE user_id = ?", user.id)
+            job.reconcilePurchases()
+            verify(google, times(1)).acknowledge(sku, token)
             events.list.clear()
             job.reportProcessingDelays()
             assertTrue(events.list.isEmpty())
@@ -824,7 +846,7 @@ class PurchaseDatabaseTest @Autowired constructor(
         jdbc.update(expire, id)
         val next = assertNotNull(ledger.claimNextPurchase(GOOGLE_PLAY))
         assertTrue(next.version > first.version)
-        purchases.rescheduleAfterFailure(id, first.version, Instant.now())
+        purchases.rescheduleAfterFailure(id, first.version, delaySeconds = 0)
         assertNull(ledger.claimNextPurchase(GOOGLE_PLAY))
         apply(CANCELED)
         assertFailsWith<StoreUnavailableException> {

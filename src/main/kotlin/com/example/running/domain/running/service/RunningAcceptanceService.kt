@@ -7,15 +7,15 @@ import com.example.running.domain.point.service.UserPointService
 import com.example.running.domain.point.service.dto.PointUsageDto
 import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.enums.RunningAcceptanceStatus
+import com.example.running.domain.running.enums.RunningRecordSource
 import com.example.running.domain.running.enums.RunningPointExclusionReason
 import com.example.running.domain.running.enums.RunningRecordingMethod
 import com.example.running.domain.running.repository.RunningRecordItemRepository
 import com.example.running.domain.running.repository.RunningRecordRepository
-import com.example.running.domain.user.service.UserConfigurationService
 import com.example.running.exception.ApiError
 import com.example.running.exception.ApiException
 import org.springframework.stereotype.Service
-import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 
@@ -23,7 +23,6 @@ import java.time.Instant
 class RunningAcceptanceService(
     private val records: RunningRecordRepository,
     private val items: RunningRecordItemRepository,
-    private val configurations: UserConfigurationService,
     private val points: UserPointService,
     private val league: LeagueService,
     private val notifications: NotificationService,
@@ -36,20 +35,22 @@ class RunningAcceptanceService(
         val acceptedForLeague: Boolean = false,
     )
 
-    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
-    fun accept(userId: Long, record: RunningRecord, recorded: Boolean, eligibleForPoints: Boolean,
+    // 종료와 가져오기는 기록을 읽거나 만들기 전에 사용자 설정을 잠근다.
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = [Exception::class])
+    internal fun accept(userId: Long, record: RunningRecord, recorded: Boolean, eligibleForPoints: Boolean,
                receivedAt: Instant, deferLeagueUpdate: Boolean = false): Result {
-        // Entry points acquire this lock before loading or creating any record.
-        configurations.getOrCreateForUpdate(userId)
         if (record.user.id != userId) throw ApiException(ApiError.NOT_AUTHORIZED)
         if (record.acceptanceStatus != RunningAcceptanceStatus.PENDING) return Result()
         val end = requireNotNull(record.endDatetime)
         validation.validate(record.startDatetime, end, record.distance, record.durationSec,
             record.cadence, record.heartRate, record.calorie, receivedAt)
-        items.findAllByRunningRecord_IdOrderByOrderIndexAsc(record.id).forEach { item ->
-            validation.metrics(!item.startDatetime.isBefore(record.startDatetime) && !item.endDatetime.isAfter(end))
-            validation.validate(item.startDatetime, item.endDatetime, item.distance, item.durationSec,
-                item.cadence, item.heartRate, 0, receivedAt, RunningRecordItemGpsCodec.decode(item.gpsPointsJson))
+        // LIVE만 별도 요청에서 저장한 구간을 종료 시각과 다시 대조한다.
+        if (record.source == RunningRecordSource.LIVE) {
+            items.findAllByRunningRecord_IdOrderByOrderIndexAsc(record.id).forEach { item ->
+                validation.metrics(!item.startDatetime.isBefore(record.startDatetime) && !item.endDatetime.isAfter(end))
+                validation.validate(item.startDatetime, item.endDatetime, item.distance, item.durationSec,
+                    item.cadence, item.heartRate, 0, receivedAt, RunningRecordItemGpsCodec.decode(item.gpsPointsJson))
+            }
         }
         val overlaps = records.findOverlapCandidates(userId, record.startDatetime, end).filter { candidate ->
             record.startDatetime.isBefore(end) && candidate.id != record.id && candidate.originalEndDatetime?.let { candidateEnd ->

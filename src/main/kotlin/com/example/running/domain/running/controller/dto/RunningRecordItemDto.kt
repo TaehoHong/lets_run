@@ -1,6 +1,7 @@
 package com.example.running.domain.running.controller.dto
 
 import com.example.running.domain.running.service.dto.RunningRecordItemDto
+import com.example.running.domain.running.service.dto.RunningRecordItemGpsPointDto as ServiceRunningRecordItemGpsPointDto
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Min
 import org.jetbrains.annotations.NotNull
@@ -25,7 +26,7 @@ class RunningRecordItemResponseDto(
     val orderIndex: Short,
     val startTimeStamp: Long,
     val endTimeStamp: Long,
-    val gpsPoints: List<RunningRecordItemGpsPointDto>,
+    val gpsPoints: List<ServiceRunningRecordItemGpsPointDto>,
 ) {
     constructor(dto: RunningRecordItemDto) : this(
         distance = dto.distance,
@@ -37,16 +38,7 @@ class RunningRecordItemResponseDto(
         orderIndex = dto.orderIndex,
         startTimeStamp = dto.startDateTime.toEpochSecond(),
         endTimeStamp = dto.endDateTime.toEpochSecond(),
-        gpsPoints = dto.gpsPoints.map {
-            RunningRecordItemGpsPointDto(
-                latitude = it.latitude,
-                longitude = it.longitude,
-                timestampMs = it.timestampMs,
-                speed = it.speed,
-                altitude = it.altitude,
-                accuracy = it.accuracy,
-            )
-        },
+        gpsPoints = dto.gpsPoints,
     )
 }
 

@@ -195,15 +195,8 @@ internal class McpOAuthService(
                 if (codeFor(hash, clientId, challenge) !== authorization) throw invalidGrant()
                 authorization.used.also { authorization.used = true }
             }
-            if (!eligible) {
-                disconnect(authorization.key)
-                throw invalidGrant()
-            }
-            if (reused) {
-                val issued = connections.findByUser(authorization.key.userId).any {
-                    it.key == authorization.key && it.authorizationCodeHash == hash
-                }
-                if (issued) disconnect(authorization.key)
+            if (!eligible || reused) {
+                disconnect(authorization.key, hash)
                 throw invalidGrant()
             }
             val now = now()
@@ -225,13 +218,15 @@ internal class McpOAuthService(
             val connection = connections.findByRefreshToken(clientId, hash)?.takeIf { now.isBefore(it.expiresAt()) }
                 ?: throw invalidGrant()
             if (!eligible(connection.key.userId)) {
-                disconnect(connection.key)
+                disconnect(connection.key, connection.authorizationCodeHash)
                 throw invalidGrant()
             }
             if (connection.refreshTokenHash != hash) {
                 // Clients may refresh concurrently or retry after losing a response. Later reuse means the token leaked.
                 refreshReplays[hash]?.let { return@synchronized it.response }
-                if (!now.isBefore(connection.tokenIssuedAt.plusSeconds(REPLAY_SECONDS))) disconnect(connection.key)
+                if (!now.isBefore(connection.tokenIssuedAt.plusSeconds(REPLAY_SECONDS))) {
+                    disconnect(connection.key, connection.authorizationCodeHash)
+                }
                 throw invalidGrant()
             }
             val tokens = mint(now, connection.expiresAt())
@@ -270,7 +265,7 @@ internal class McpOAuthService(
         synchronized(connectionLock) {
             val connection = connections.findByAccessToken(hash)?.takeIf { it.key.aiService == clientId }
                 ?: connections.findByRefreshToken(clientId, hash)
-            if (connection != null) disconnect(connection.key)
+            if (connection != null) disconnect(connection.key, connection.authorizationCodeHash)
         }
     }
 
@@ -281,10 +276,10 @@ internal class McpOAuthService(
             it.key.aiService in settings.clients && now.isBefore(it.accessTokenExpiresAt) && now.isBefore(it.expiresAt())
         } ?: return McpAuthorization.InvalidToken
         if (!eligible(connection.key.userId)) {
-            synchronized(connectionLock) { disconnect(connection.key) }
+            synchronized(connectionLock) { disconnect(connection.key, connection.authorizationCodeHash) }
             return McpAuthorization.InvalidToken
         }
-        if (!now.isBefore(connection.lastUsedAt.plusSeconds(USE_RECORD_SECONDS))) connections.recordUse(connection.key, now)
+        if (!now.isBefore(connection.lastUsedAt.plusSeconds(USE_RECORD_SECONDS))) connections.recordUse(connection, now)
         return McpAuthorization.Granted(McpAccess(connection.key.userId, supportedSources))
     }
 
@@ -311,8 +306,9 @@ internal class McpOAuthService(
         IssuedTokens(randomValue(), randomValue(), now, minOf(now.plusSeconds(ACCESS_SECONDS), connectionExpiresAt))
 
     /** Callers hold [connectionLock]. */
-    private fun disconnect(key: McpConnectionKey) {
-        connections.delete(key)
+    private fun disconnect(key: McpConnectionKey, authorizationCodeHash: String? = null) {
+        val deleted = connections.delete(key, authorizationCodeHash)
+        if (!deleted && authorizationCodeHash != null) return
         synchronized(lock) {
             codes.values.removeIf { it.key == key }
             requests.values.removeIf { it.memberId == key.userId && it.clientId == key.aiService }

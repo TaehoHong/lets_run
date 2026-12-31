@@ -1,6 +1,7 @@
 package com.example.running.security.filter
 
 import com.example.running.config.properties.JwtProperties
+import com.example.running.domain.common.enums.AuthorityType
 import com.example.running.exception.ErrorResponse
 import com.example.running.mcp.config.McpEndpoints
 import com.example.running.security.exception.TokenException
@@ -8,6 +9,7 @@ import com.example.running.security.service.TokenService
 import com.example.running.security.vo.AuthenticationVo
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.jsonwebtoken.Claims
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -44,17 +46,13 @@ class AuthenticationFilter(
         log.debug { "AuthenticationFilter - Processing: $requestMethod $requestUri" }
 
         val accessToken = request.getHeader(JwtProperties.ACCESS_TOKEN_HEADER)
-        val refreshToken = request.getHeader(JwtProperties.REFRESH_TOKEN_HEADER)
 
         if (accessToken != null) {
             log.debug { "AccessToken found for: $requestMethod $requestUri" }
-            if (!verifyToken(accessToken, response)) return
-
-            val token = accessToken.replace(JwtProperties.TOKEN_PREFIX,"")
-
+            val claims = verifyToken(accessToken, response) ?: return
             val authentication = SecurityContextHolder.getContext().authentication
             if(authentication == null) {
-                val auth = getAuthentication(token)
+                val auth = getAuthentication(claims)
                 SecurityContextHolder.getContext().authentication = auth
                 log.debug { "Authentication set" }
             } else {
@@ -67,22 +65,18 @@ class AuthenticationFilter(
         filterChain.doFilter(request, response)
     }
 
-    private fun getAuthentication(token: String): UsernamePasswordAuthenticationToken {
-
-        val id = tokenService.getId(token)
-        val email = tokenService.getEmail(token)
-        val role = tokenService.getAuthorityType(token)
-
-        return UsernamePasswordAuthenticationToken(email, "", listOf(SimpleGrantedAuthority(role.role)))
+    private fun getAuthentication(claims: Claims): UsernamePasswordAuthenticationToken {
+        val role = AuthorityType.get(claims["role"] as String)
+        return UsernamePasswordAuthenticationToken(claims.subject, "", listOf(SimpleGrantedAuthority(role.role)))
             .also {
-                it.details = AuthenticationVo(id.toLong())
+                it.details = AuthenticationVo(claims.id.toLong())
             }
     }
 
-    private fun verifyToken(token: String, response: HttpServletResponse): Boolean {
-        runCatching {
+    private fun verifyToken(token: String, response: HttpServletResponse): Claims? {
+        return runCatching {
             tokenService.verify(token)
-        }.onFailure { exception ->
+        }.getOrElse { exception ->
             log.warn { "Token verification failed (${exception.javaClass.simpleName})" }
 
             val errorResponse = when (exception) {
@@ -94,8 +88,7 @@ class AuthenticationFilter(
             response.contentType = MediaType.APPLICATION_JSON_VALUE
             response.writer.write(objectMapper.writeValueAsString(errorResponse))
             response.writer.flush()
-            return false
+            null
         }
-        return true
     }
 }

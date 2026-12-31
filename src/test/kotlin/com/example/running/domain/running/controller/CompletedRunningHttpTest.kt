@@ -15,6 +15,7 @@ import com.example.running.security.SecurityConfig
 import com.example.running.security.filter.AuthenticationFilter
 import com.example.running.security.service.*
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.jsonwebtoken.Jwts
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import jakarta.servlet.Filter
 import org.junit.jupiter.api.*
@@ -60,10 +61,9 @@ class CompletedRunningHttpTest {
         }
         service = context.getBean(CompletedRunningService::class.java)
         val tokens = context.getBean(TokenService::class.java)
-        `when`(tokens.verify("Bearer user")).thenReturn(true)
-        `when`(tokens.getId("user")).thenReturn("7")
-        `when`(tokens.getEmail("user")).thenReturn("test")
-        `when`(tokens.getAuthorityType("user")).thenReturn(AuthorityType.USER)
+        `when`(tokens.verify("Bearer user")).thenReturn(
+            Jwts.claims().id("7").subject("test").add("role", AuthorityType.USER.role).build()
+        )
         mvc = MockMvcBuilders.webAppContextSetup(context)
             .addFilters<DefaultMockMvcBuilder>(context.getBean("springSecurityFilterChain", Filter::class.java)).build()
     }

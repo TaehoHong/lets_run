@@ -12,12 +12,9 @@ import io.jsonwebtoken.Jwts
 import io.jsonwebtoken.MalformedJwtException
 import io.jsonwebtoken.impl.Base64UrlCodec
 import io.jsonwebtoken.security.Keys
-import io.jsonwebtoken.security.SignatureException
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.security.core.token.Sha512DigestUtils
 import org.springframework.stereotype.Service
-import org.springframework.transaction.annotation.Transactional
-import java.io.IOException
 import java.util.*
 
 @Service
@@ -30,6 +27,8 @@ class TokenService(
     }
 
     private val log = KotlinLogging.logger {  }
+    private val signingKey = Keys.hmacShaKeyFor(Base64.getEncoder().encode(Sha512DigestUtils.sha(secret)))
+    private val parser = Jwts.parser().verifyWith(signingKey).build()
 
     @Value(value = "\${token.expiration.access}")
     var ACCESS_TOKEN_EXPIRATION : Long = 14400
@@ -37,9 +36,6 @@ class TokenService(
     @Value(value = "\${token.expiration.refresh}")
     var REFRESH_TOKEN_EXPIRATION : Long = 144000
 
-
-
-    @Transactional
     fun generateTokens(userId: Long, nickname: String, isAgreedOnTerms: Boolean, authorityType: AuthorityType): TokenResponse {
         return TokenResponse(
             userId = userId,
@@ -69,7 +65,7 @@ class TokenService(
             .claims(claims)
             .issuedAt(now)
             .expiration(expiredDate)
-            .signWith(getSecretKey())
+            .signWith(signingKey)
             .compact()
     }
 
@@ -88,80 +84,31 @@ class TokenService(
         return Base64UrlCodec().decodeToString(token.split(".")[1])
     }
 
-    private fun getSecretKey() = Keys.hmacShaKeyFor(
-        Base64.getEncoder().encode(Sha512DigestUtils.sha(this.secret))
-    )
-
-
-    @Throws(IOException::class)
-    fun verify(tokenHeader: String): Boolean {
-        if (!tokenHeader.startsWith(JwtProperties.TOKEN_PREFIX)) {
-            throw TokenException(ErrorCode.UNAUTHORIZED)
-        } else {
-            runCatching {
-                val token = tokenHeader.replace(JwtProperties.TOKEN_PREFIX, "")
-
-                val payload = getClaims(token).payload
-
-                return true
-
-            }.onFailure { exception ->
-
-                when(exception) {
-                    is MalformedJwtException -> {
-                        log.error {"JWT token is malformed"}
-                        ErrorCode.TOKEN_IS_MALFORMED
-                    }
-                    is SignatureException -> {
-                        log.error {"Unable to get JWT token"}
-                        ErrorCode.UNAUTHORIZED
-                    }
-                    is ExpiredJwtException -> {
-                        log.error {"JWT token has expired"}
-                        ErrorCode.TOKEN_IS_EXPIRED
-                    }
-                    else -> {
-                        log.error { "JWT verification failed (${exception.javaClass.simpleName})" }
-                        ErrorCode.UNAUTHORIZED
-                    }
-                }.run {
-                    throw TokenException(this)
-                }
+    fun verify(tokenHeader: String): Claims {
+        if (!tokenHeader.startsWith(JwtProperties.TOKEN_PREFIX)) throw TokenException(ErrorCode.UNAUTHORIZED)
+        return try {
+            getClaims(tokenHeader.removePrefix(JwtProperties.TOKEN_PREFIX))
+        } catch (exception: Exception) {
+            log.error { "JWT verification failed (${exception.javaClass.simpleName})" }
+            val error = when (exception) {
+                is MalformedJwtException -> ErrorCode.TOKEN_IS_MALFORMED
+                is ExpiredJwtException -> ErrorCode.TOKEN_IS_EXPIRED
+                else -> ErrorCode.UNAUTHORIZED
             }
+            throw TokenException(error)
         }
-
-        return false
     }
 
-    fun getId(token: String): String {
-        val payload: Claims = getClaims(token).payload as Claims
-
-        return payload.id
-    }
+    fun getId(token: String): String = getClaims(token).id
 
     // Refresh JWTs always carry false, so only the verified agreed access claim can authorize MCP consent.
     fun hasAgreedAccessClaims(tokenHeader: String): Boolean {
         if (!tokenHeader.startsWith(JwtProperties.TOKEN_PREFIX)) return false
         return runCatching {
-            val claims = getClaims(tokenHeader.removePrefix(JwtProperties.TOKEN_PREFIX)).payload as Claims
+            val claims = getClaims(tokenHeader.removePrefix(JwtProperties.TOKEN_PREFIX))
             claims["isAgreedOnTerms"] == true
         }.getOrDefault(false)
     }
 
-    fun getEmail(token: String): String {
-        val payload: Claims = getClaims(token).payload as Claims
-
-        return payload.subject
-    }
-
-    fun getAuthorityType(token: String): AuthorityType {
-        val payload: Claims = getClaims(token).payload as Claims
-
-        return payload.get("role")
-            .let {
-                AuthorityType.get(it as String)
-            }
-    }
-
-    private fun getClaims(token: String) = Jwts.parser().verifyWith(getSecretKey()).build().parse(token)
+    private fun getClaims(token: String): Claims = parser.parseSignedClaims(token).payload
 }

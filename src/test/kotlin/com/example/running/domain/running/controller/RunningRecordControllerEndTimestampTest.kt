@@ -17,6 +17,7 @@ import com.example.running.domain.league.service.LeagueSessionService
 import com.example.running.domain.league.service.UserLeagueInfoService
 import com.example.running.domain.point.entity.UserPoint
 import com.example.running.domain.point.service.UserPointService
+import com.example.running.domain.running.controller.dto.RunningRecordItemResponseDto
 import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.repository.RunningRecordRepository
 import com.example.running.domain.running.service.RunningEndService
@@ -24,6 +25,8 @@ import com.example.running.domain.running.service.RunningRecordService
 import com.example.running.domain.running.service.RunningStartService
 import com.example.running.domain.running.service.RunningValidationService
 import com.example.running.domain.running.service.RunningAcceptanceService
+import com.example.running.domain.running.service.dto.RunningRecordItemDto
+import com.example.running.domain.running.service.dto.RunningRecordItemGpsPointDto
 import com.example.running.domain.running.repository.RunningRecordItemRepository
 import com.example.running.domain.user.service.UserConfigurationService
 import com.example.running.domain.shoe.entity.Shoe
@@ -35,6 +38,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -84,11 +88,24 @@ class RunningRecordControllerEndTimestampTest {
     private val controller = RunningRecordController(
         mock(RunningStartService::class.java),
         RunningEndService(recordService, pointService, repository, configurations,
-            RunningAcceptanceService(repository, mock(RunningRecordItemRepository::class.java), configurations,
+            RunningAcceptanceService(repository, mock(RunningRecordItemRepository::class.java),
                 pointService, leagueService, mock(NotificationService::class.java), recordService, validation)),
         recordService, validation
     )
     private val mapper = jacksonObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+
+    @Test
+    fun `item response keeps the GPS list and its six wire fields`() {
+        val start = OffsetDateTime.parse("2026-01-01T00:00:00Z")
+        val points = listOf(RunningRecordItemGpsPointDto(37.0, 127.0, 123, 2.5, 9.0, null))
+        val response = RunningRecordItemResponseDto(RunningRecordItemDto(
+            100, 30, 160, 120, 90, 140, 1, start, start.plusSeconds(30), points
+        ))
+        assertSame(points, response.gpsPoints)
+        val json = mapper.readTree(mapper.writeValueAsString(response))
+        val expected = """[{"latitude":37.0,"longitude":127.0,"timestampMs":123,"speed":2.5,"altitude":9.0,"accuracy":null}]"""
+        assertEquals(mapper.readTree(expected), json["gpsPoints"])
+    }
     private val mvc = MockMvcBuilders.standaloneSetup(controller)
         .setControllerAdvice(com.example.running.exception.ControllerAdvice())
         .setMessageConverters(MappingJackson2HttpMessageConverter(mapper))
@@ -182,6 +199,7 @@ class RunningRecordControllerEndTimestampTest {
 
         assertEquals(OffsetDateTime.parse("2025-01-05T15:30:00Z"), record.endDatetime)
         assertEquals(7000L, participant.totalDistance)
+        org.mockito.Mockito.verify(configurations, org.mockito.Mockito.times(2)).getOrCreateForUpdate(7)
     }
 
     @Test

@@ -41,7 +41,6 @@ import org.springframework.web.context.support.AnnotationConfigWebApplicationCon
 import org.springframework.web.servlet.config.annotation.EnableWebMvc
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 class TestLoginHttpTest {
     @Configuration
@@ -96,7 +95,7 @@ class TestLoginHttpTest {
                 val body = mapper.readTree(response)
                 assertEquals(userId, body["userId"].asLong())
                 val access = body["accessToken"].asText()
-                assertTrue(tokens.verify("Bearer $access"))
+                assertEquals(userId.toString(), tokens.verify("Bearer $access").id)
                 assertEquals(userId.toString(), tokens.getId(access))
                 assertEquals(userId.toString(), tokens.getId(body["refreshToken"].asText()))
                 assertEquals(userId == 22L, tokens.hasAgreedAccessClaims("Bearer $access"))

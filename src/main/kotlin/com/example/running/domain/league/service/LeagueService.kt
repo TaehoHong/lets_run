@@ -3,7 +3,6 @@ package com.example.running.domain.league.service
 import com.example.running.domain.common.dto.CursorResult
 import com.example.running.domain.league.entity.LeagueParticipant
 import com.example.running.domain.league.entity.LeagueSession
-import com.example.running.domain.user.entity.User
 import com.example.running.domain.league.enums.LeagueTierType
 import com.example.running.domain.league.enums.PromotionStatus
 import com.example.running.domain.league.repository.LeagueParticipantRepository
@@ -75,28 +74,18 @@ class LeagueService(
      */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun joinLeague(userId: Long): LeagueParticipant {
+        leagueParticipantService.getCurrentParticipant(userId)?.let { return it }
         val user = userRepository.findById(userId)
             .orElseThrow { RuntimeException("유저를 찾을 수 없습니다: $userId") }
-
-        val session = currentSession(user)
-
-        // 이미 참가 중인지 확인
-        val existingParticipant = leagueParticipantService.getCurrentParticipant(userId)
-        if (existingParticipant != null) {
-            return existingParticipant
-        }
-
-        // 참가자 추가
-        val participant = leagueParticipantService.addParticipant(session, user)
-
-        return participant
+        return leagueParticipantService.addParticipant(sessionForNewParticipant(userId), user)
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun raiseCurrentLeagueDistance(userId: Long): Boolean {
         val user = userRepository.findById(userId)
             .orElseThrow { RuntimeException("유저를 찾을 수 없습니다: $userId") }
-        val session = currentSession(user)
+        val session = leagueParticipantService.getCurrentParticipant(userId)?.leagueSession
+            ?: sessionForNewParticipant(userId)
 
         val totalDistance = runningRecordRepository.sumIncludedDistanceByUserIdAndEndDatetimeBetween(
             userId = userId,
@@ -108,12 +97,16 @@ class LeagueService(
         return leagueParticipantService.raiseDistance(session, user, totalDistance)
     }
 
-    private fun currentSession(user: User): LeagueSession {
-        val info = userLeagueInfoService.getUserLeagueInfo(user.id)
-        val tier = info?.let { LeagueTierType.fromId(it.currentTier.id) } ?: LeagueTierType.BRONZE
+    private fun sessionForNewParticipant(userId: Long): LeagueSession {
+        val tier = userLeagueInfoService.getTierForAssignment(userId)
+        if (tier != null) {
+            // 정산의 티어 변경을 기다리는 동안 다른 요청이 먼저 참가했을 수 있다.
+            return leagueParticipantService.getCurrentParticipant(userId)?.leagueSession
+                ?: leagueSessionService.getOrCreateActiveSeasonByTier(tier)
+        }
         // Resolve the session before a new league profile takes a shared FK lock on the tier.
-        val session = leagueSessionService.getOrCreateActiveSeasonByTier(tier)
-        if (info == null) userLeagueInfoService.ensureProfile(user.id)
+        val session = leagueSessionService.getOrCreateActiveSeasonByTier(LeagueTierType.BRONZE)
+        userLeagueInfoService.ensureProfile(userId)
         return session
     }
 

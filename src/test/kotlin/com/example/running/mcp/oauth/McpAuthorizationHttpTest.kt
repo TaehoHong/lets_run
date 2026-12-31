@@ -382,6 +382,22 @@ class McpAuthorizationHttpTest {
     }
 
     @Test
+    fun `failed exchange of an older code cannot revoke another connection`() {
+        startOAuthServer().use { server ->
+            val app = appToken(server, MEMBER_A)
+            val older = authorize(server, "alpha")
+            val continuation = approve(server, older, app)
+            val code = query(get(server, continuation, cookie = older.cookie).location()).getValue("code")
+            val replacement = connect(server, "alpha", app)
+            val terms = server.getBean(UserAgreementService::class.java)
+            Mockito.`when`(terms.isAllTermsAgreed(MEMBER_A)).thenReturn(false)
+            assertError("invalid_grant", exchange(server, "alpha", code))
+            Mockito.`when`(terms.isAllTermsAgreed(MEMBER_A)).thenReturn(true)
+            assertEquals(200, useMcp(server, replacement["access_token"].asText()).statusCode())
+        }
+    }
+
+    @Test
     fun `access expiry rotation replay withdrawal and OAuth revocation are enforced`() {
         startOAuthServer().use { server ->
             val a = appToken(server, MEMBER_A)
@@ -749,11 +765,17 @@ class McpAuthorizationHttpTest {
                 previousRefreshTokenHash = refreshHash, tokenIssuedAt = issuedAt,
             ))
         }
-        override fun recordUse(key: McpConnectionKey, usedAt: Instant) {
-            rows.computeIfPresent(key) { _, row -> row.copy(lastUsedAt = maxOf(row.lastUsedAt, usedAt)) }
+        override fun recordUse(connection: McpConnection, usedAt: Instant) {
+            rows.computeIfPresent(connection.key) { _, row ->
+                if (row.authorizationCodeHash == connection.authorizationCodeHash) {
+                    row.copy(lastUsedAt = maxOf(row.lastUsedAt, usedAt))
+                } else row
+            }
         }
-        override fun delete(key: McpConnectionKey) {
-            rows.remove(key)
+        override fun delete(key: McpConnectionKey, authorizationCodeHash: String?): Boolean {
+            val row = rows[key] ?: return false
+            if (authorizationCodeHash != null && authorizationCodeHash != row.authorizationCodeHash) return false
+            return rows.remove(key, row)
         }
         override fun deleteUnusedSince(cutoff: Instant) {
             rows.values.removeIf { it.lastUsedAt <= cutoff }

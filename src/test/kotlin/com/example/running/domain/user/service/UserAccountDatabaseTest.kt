@@ -34,6 +34,7 @@ import org.springframework.transaction.interceptor.TransactionInterceptor
 import org.springframework.transaction.support.TransactionTemplate
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
@@ -84,7 +85,7 @@ class UserAccountDatabaseTest {
             RepositoryFragments.just(QUserRepositoryImpl(queries)))
         val accounts = repositories.getRepository(UserAccountRepository::class.java,
             RepositoryFragments.just(UserAccountRepositoryImpl(queries)))
-        tokens = spy(OAuthTokenService(repositories.getRepository(OAuthTokenRepository::class.java)))
+        tokens = spy(OAuthTokenService(repositories.getRepository(OAuthTokenRepository::class.java), users))
         val target = UserAccountService(mock(PasswordEncoder::class.java), accounts, tokens, users)
         service = ProxyFactory(target).apply {
             isProxyTargetClass = true
@@ -124,6 +125,70 @@ class UserAccountDatabaseTest {
     }
 
     @Test
+    fun `login cannot restore a token after withdrawal commits while the account is cached`() {
+        val withdrawal = TransactionTemplate(checkNotNull(transaction.transactionManager)).apply {
+            propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        }
+        transaction.isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED
+        transaction.executeWithoutResult {
+            val account = em.find(UserAccount::class.java, firstId)
+            assertTrue(account.user.isEnabled)
+
+            withdrawal.executeWithoutResult {
+                em.find(User::class.java, userId).withdraw()
+                tokens.deleteAllByUserId(userId)
+                service.disableAllByUserId(userId)
+            }
+
+            assertFailsWith<ApiException> { tokens.saveOrUpdate(account, "late-token") }
+        }
+        assertEquals(0, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM oauth_token WHERE user_account_id = ?", Int::class.java, firstId))
+    }
+
+    @Test
+    fun `token writes for different accounts of one user can finish before either transaction commits`() {
+        transaction.isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED
+        val bothWritten = CyclicBarrier(2)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val writes = listOf(firstId, secondId).map { accountId ->
+                executor.submit(Callable {
+                    transaction.executeWithoutResult {
+                        val account = em.find(UserAccount::class.java, accountId)
+                        tokens.saveOrUpdate(account, "updated-$accountId")
+                        em.flush()
+                        bothWritten.await(10, TimeUnit.SECONDS)
+                    }
+                })
+            }
+            writes.forEach { it.get(15, TimeUnit.SECONDS) }
+            assertEquals(listOf("updated-$firstId", "updated-$secondId"), jdbc.queryForList(
+                "SELECT refresh_token FROM oauth_token WHERE user_account_id IN (?, ?) ORDER BY user_account_id",
+                String::class.java, firstId, secondId))
+        } finally {
+            executor.shutdownNow()
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun `unchanged refresh token does not wait for another transaction holding the token row`() {
+        val login = TransactionTemplate(checkNotNull(transaction.transactionManager)).apply {
+            propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
+            isolationLevel = TransactionDefinition.ISOLATION_READ_COMMITTED
+        }
+        transaction.executeWithoutResult {
+            jdbc.queryForObject("SELECT id FROM oauth_token WHERE user_account_id = ? FOR UPDATE",
+                Long::class.java, firstId)
+            login.executeWithoutResult {
+                jdbc.execute("SET SESSION innodb_lock_wait_timeout = 2")
+                tokens.saveOrUpdate(em.find(UserAccount::class.java, firstId), "test-first-token")
+            }
+        }
+    }
+
+    @Test
     fun `token persistence failure rolls back the linked account and permits a retry`() {
         val email = "linked-$userId@example.test"
         val tooLong = "x".repeat(1024)
@@ -137,7 +202,7 @@ class UserAccountDatabaseTest {
     @Test
     fun `parallel link requests leave one account and one token`() {
         val email = "parallel-$userId@example.test"
-        val ready = java.util.concurrent.CyclicBarrier(2)
+        val ready = CyclicBarrier(2)
         val executor = Executors.newFixedThreadPool(2)
         try {
             val results = List(2) {

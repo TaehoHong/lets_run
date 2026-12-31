@@ -76,6 +76,8 @@ class RunningImportService(
         val results = request.records.map { recordRequest ->
             importOne(userId, recordRequest, rewardCutoffAt, source, manual, receivedAt)
         }
+        val corrected = results.mapNotNull { it.shoeDistanceCorrection }
+        if (corrected.isNotEmpty()) recordService.refreshShoeTotals(corrected)
         if (source == RunningRecordSource.HEALTH) {
             resolveNextLastSyncedAt(userId, previousLastSyncedAt, requestMaxEndDatetime)
                 ?.let { configuration.markHealthImportLastSynced(it) }
@@ -139,9 +141,6 @@ class RunningImportService(
             } else {
                 logger.info("Running import update preserved existing items: incomingItemsEmpty=true")
             }
-            if (distanceChanged && sameExternalRecord.isStatisticIncluded && sameExternalRecord.shoe != null) {
-                recordService.refreshShoeTotals(listOf(sameExternalRecord))
-            }
             if (sameExternalRecord.acceptanceStatus == RunningAcceptanceStatus.ACCEPTED &&
                 sameExternalRecord.isStatisticIncluded && previousEnd != null && endDatetime.isAfter(previousEnd)) {
                 notifications.recordCompletion(userId, endDatetime.toInstant())
@@ -150,6 +149,9 @@ class RunningImportService(
                 status = if (sameExternalRecord.acceptanceStatus == RunningAcceptanceStatus.DUPLICATE) ImportRunningRecordStatus.DUPLICATE else ImportRunningRecordStatus.UPDATED,
                 awardedPoint = 0,
                 personalOnly = sameExternalRecord.acceptanceStatus == RunningAcceptanceStatus.PERSONAL_ONLY,
+                shoeDistanceCorrection = sameExternalRecord.takeIf {
+                    distanceChanged && it.isStatisticIncluded && it.shoe != null
+                },
             )
         }
 
@@ -348,5 +350,6 @@ class RunningImportService(
         val awardedPoint: Int,
         val acceptedForLeague: Boolean = false,
         val personalOnly: Boolean = false,
+        val shoeDistanceCorrection: RunningRecord? = null,
     )
 }

@@ -10,7 +10,6 @@ import com.example.running.domain.running.enums.RunningRecordingMethod
 import com.example.running.domain.running.repository.RunningRecordItemRepository
 import com.example.running.domain.running.repository.RunningRecordRepository
 import com.example.running.domain.user.entity.User
-import com.example.running.domain.user.service.UserConfigurationService
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.*
@@ -19,12 +18,11 @@ import java.time.OffsetDateTime
 class RunningAcceptanceServiceTest {
     private val records = mock(RunningRecordRepository::class.java)
     private val items = mock(RunningRecordItemRepository::class.java)
-    private val configurations = mock(UserConfigurationService::class.java)
     private val points = mock(UserPointService::class.java)
     private val league = mock(LeagueService::class.java)
     private val notifications = mock(NotificationService::class.java)
     private val recordService = mock(RunningRecordService::class.java)
-    private val service = RunningAcceptanceService(records, items, configurations, points, league,
+    private val service = RunningAcceptanceService(records, items, points, league,
         notifications, recordService, RunningValidationService())
     private val start = OffsetDateTime.parse("2026-10-01T00:00:00Z")
     private fun record(id: Long, distance: Int = 2000, from: OffsetDateTime = start) =

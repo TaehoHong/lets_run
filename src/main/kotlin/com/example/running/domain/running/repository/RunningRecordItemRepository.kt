@@ -17,6 +17,8 @@ import java.time.ZoneOffset
 interface RunningRecordItemRepository: JpaRepository<RunningRecordItem, Long>, RunningRecordItemJdbcRepository {
     fun findAllByRunningRecord_IdOrderByOrderIndexAsc(runningRecordId: Long): List<RunningRecordItem>
 
+    fun findAllByRunningRecord_IdAndOrderIndexIn(runningRecordId: Long, orderIndexes: List<Short>): List<RunningRecordItem>
+
     @Query("select i.gpsPointsJson from RunningRecordItem i where i.runningRecord.id = :id and i.gpsPointsJson is not null order by i.orderIndex")
     fun findRouteSegments(@Param("id") runningRecordId: Long): List<String>
 

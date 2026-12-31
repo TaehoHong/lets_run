@@ -36,7 +36,7 @@ class GarminRunningImportTest {
     private val shoes = mock(ShoeService::class.java)
     private val validation = RunningValidationService()
     private val recordService = RunningRecordService(records, shoes, configuration, validation)
-    private val acceptance = RunningAcceptanceService(records, items, configuration, points, league, notifications, recordService, validation)
+    private val acceptance = RunningAcceptanceService(records, items, points, league, notifications, recordService, validation)
     private val service = RunningImportService(records, items, configuration, acceptance, validation, recordService, notifications)
     private val connected = OffsetDateTime.parse("2026-10-24T00:00:00Z")
     private val userConfig = UserConfiguration(7, false)
@@ -58,12 +58,21 @@ class GarminRunningImportTest {
             pointAwarded = true
         }
         `when`(records.findByUserIdAndSourceAndExternalId(7, RunningRecordSource.HEALTH, "123")).thenReturn(existing)
-        `when`(records.sumDistanceByShoeId(55)).thenAnswer { existing.distance.toLong() }
-        val batch = ImportRunningBatchRequest(listOf(ImportRunningRecordRequest("123", 6000, 600,
-            startTimestamp = request.startTimestamp, endTimestamp = request.endTimestamp, recordingMethod = "RECORDED")))
+        val second = RunningRecord(id = 11, user = User(7), shoe = Shoe(55), source = RunningRecordSource.HEALTH,
+            externalId = "456", distance = 1000, startDatetime = connected,
+            endDatetime = connected.plusSeconds(600)).apply { finishAcceptance(RunningAcceptanceStatus.ACCEPTED, true) }
+        `when`(records.findByUserIdAndSourceAndExternalId(7, RunningRecordSource.HEALTH, "456")).thenReturn(second)
+        `when`(records.sumDistanceByShoeId(55)).thenAnswer { existing.distance.toLong() + second.distance }
+        val batch = ImportRunningBatchRequest(listOf(
+            ImportRunningRecordRequest("123", 6000, 600, startTimestamp = request.startTimestamp,
+                endTimestamp = request.endTimestamp, recordingMethod = "RECORDED"),
+            ImportRunningRecordRequest("456", 2000, 600, startTimestamp = connected.toEpochSecond(),
+                endTimestamp = connected.plusSeconds(600).toEpochSecond(), recordingMethod = "RECORDED"),
+        ))
         service.importBatch(7, batch)
         service.importBatch(7, batch)
-        verify(shoes).updateTotalDistance(55, 6000)
+        verify(records).sumDistanceByShoeId(55)
+        verify(shoes).updateTotalDistance(55, 8000)
         assertEquals(5000, existing.leagueDistanceOverride)
         assertTrue(existing.pointAwarded)
         verifyNoInteractions(points, league)

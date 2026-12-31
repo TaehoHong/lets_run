@@ -6,10 +6,10 @@ import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.enums.RunningAcceptanceStatus
 import com.example.running.domain.running.enums.RunningRecordSource
 import com.example.running.domain.running.service.dto.RunAnalysisFilter
+import com.example.running.domain.running.service.dto.RunningRecordDto
 import com.example.running.domain.shoe.entity.QShoe.Companion.shoe
 import com.querydsl.core.BooleanBuilder
 import com.querydsl.core.types.Projections
-import com.querydsl.core.types.dsl.Expressions
 import com.querydsl.jpa.impl.JPAQueryFactory
 import jakarta.persistence.LockModeType
 import org.springframework.data.jpa.repository.JpaRepository
@@ -45,13 +45,13 @@ interface RunningRecordRepository : JpaRepository<RunningRecord, Long>, QRunning
 }
 
 interface QRunningRecordRepository {
-    fun getAllByUserIdAndStartDatetimeBetween(
+    fun findStatisticRows(
         userId: Long,
         start: OffsetDateTime,
         end: OffsetDateTime
-    ): List<RunningRecord>
+    ): List<RunningStatisticRow>
 
-    fun findAllByCursor(userId: Long, request: RunningRecordSearchRequest): List<RunningRecord>
+    fun findAllByCursor(userId: Long, request: RunningRecordSearchRequest): List<RunningRecordDto>
     fun findAnalysisRows(
         memberId: Long,
         sources: Set<RunningRecordSource>,
@@ -60,7 +60,6 @@ interface QRunningRecordRepository {
         after: RunAnalysisPosition? = null,
         ids: Set<Long>? = null,
     ): List<RunAnalysisRow>
-    fun existsByCursor(userId: Long, cursor: Long?, request: RunningRecordSearchRequest): Boolean
     fun sumDistanceByShoeId(shoeId: Long): Long
     fun findOverlapCandidates(userId: Long, start: OffsetDateTime, end: OffsetDateTime): List<RunningRecord>
     fun markPointAwardedIfEligible(userId: Long, runningRecordId: Long): Boolean
@@ -80,6 +79,12 @@ interface QRunningRecordRepository {
     fun findAcceptedRuns(userId: Long): List<AcceptedRun>
 }
 
+data class RunningStatisticRow(
+    val startDatetime: OffsetDateTime,
+    val distance: Int,
+    val durationSec: Long,
+)
+
 data class AcceptedRun(
     val endedAt: OffsetDateTime,
     val distance: Int,
@@ -92,36 +97,32 @@ class QRunningRecordRepositoryImpl(
     private val queryFactory: JPAQueryFactory
 ) : QRunningRecordRepository {
 
-    override fun getAllByUserIdAndStartDatetimeBetween(
+    override fun findStatisticRows(
         userId: Long,
         start: OffsetDateTime,
         end: OffsetDateTime
-    ): List<RunningRecord> {
-        return queryFactory.selectFrom(runningRecord)
+    ): List<RunningStatisticRow> {
+        return queryFactory.select(Projections.constructor(
+            RunningStatisticRow::class.java, runningRecord.startDatetime, runningRecord.distance, runningRecord.durationSec,
+        )).from(runningRecord)
             .where(
                 runningRecord.finishedFor(userId),
                 runningRecord.startDatetime.between(start, end)
             ).fetch()
     }
 
-    override fun findAllByCursor(userId: Long, request: RunningRecordSearchRequest): List<RunningRecord> {
-        return queryFactory.selectFrom(runningRecord)
+    override fun findAllByCursor(userId: Long, request: RunningRecordSearchRequest): List<RunningRecordDto> {
+        return queryFactory.select(Projections.constructor(
+            RunningRecordDto::class.java, runningRecord.id, runningRecord.distance, runningRecord.durationSec,
+            runningRecord.cadence, runningRecord.heartRate, runningRecord.calorie, runningRecord.isUserInput,
+            runningRecord.startDatetime, runningRecord.source, runningRecord.sourceAppId, runningRecord.sourceAppName,
+            runningRecord.recordingMethod, runningRecord.pointExclusionReason, runningRecord.acceptanceStatus,
+            runningRecord.pointEligible, runningRecord.pointAwarded,
+        )).from(runningRecord)
             .where(getBooleanBuilder(userId, request.cursor, request))
             .orderBy(runningRecord.id.desc())
-            .limit(request.size.toLong())
+            .limit(request.size + 1L)
             .fetch()
-    }
-
-    override fun existsByCursor(
-        userId: Long,
-        cursor: Long?,
-        request: RunningRecordSearchRequest
-    ): Boolean {
-        return queryFactory.select(Expressions.TRUE)
-            .from(runningRecord)
-            .where(getBooleanBuilder(userId, cursor, request))
-            .orderBy(runningRecord.id.desc())
-            .fetchFirst() ?: false
     }
 
     private fun getBooleanBuilder(userId: Long, cursor: Long?, request: RunningRecordSearchRequest): BooleanBuilder {

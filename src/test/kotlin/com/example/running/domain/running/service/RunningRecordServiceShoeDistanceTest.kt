@@ -3,6 +3,7 @@ package com.example.running.domain.running.service
 import com.example.running.domain.running.controller.dto.RunningRecordSearchRequest
 import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.repository.RunningRecordRepository
+import com.example.running.domain.running.service.dto.RunningRecordDto
 import com.example.running.domain.running.service.dto.RunningRecordUpdateDto
 import com.example.running.domain.shoe.entity.Shoe
 import com.example.running.domain.shoe.repository.ShoeRepository
@@ -45,10 +46,20 @@ class RunningRecordServiceShoeDistanceTest {
     fun `an empty page after the last record cannot point back to the first page`() {
         val request = RunningRecordSearchRequest(cursor = 5)
         `when`(runningRecordRepository.findAllByCursor(7, request)).thenReturn(emptyList())
-        `when`(runningRecordRepository.existsByCursor(7, null, request)).thenReturn(true)
         val page = service.getDtoCursorPage(7, request)
         assertNull(page.cursor)
         assertFalse(page.hasNext)
+    }
+
+    @Test
+    fun `cursor points to the last visible run and leaves the extra row for the next page`() {
+        val request = RunningRecordSearchRequest(size = 1)
+        val older = RunningRecord(id = 100, user = User(id = 7))
+        `when`(runningRecordRepository.findAllByCursor(7, request)).thenReturn(listOf(RunningRecordDto(record), RunningRecordDto(older)))
+        val page = service.getDtoCursorPage(7, request)
+        assertEquals(101L, page.content.single().id)
+        assertEquals(101L, page.cursor)
+        assertTrue(page.hasNext)
     }
 
     @Test

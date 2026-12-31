@@ -39,13 +39,14 @@ class FollowService(
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     fun getMe(userId: Long): FriendProfileResponse {
-        requireActiveForUpdate(userId, ApiError.NOT_FOUND_USER)
         val profile = follow.profile(userId) ?: run {
-            initializeCode(userId)
-            checkNotNull(follow.profile(userId))
+            requireActiveForUpdate(userId, ApiError.NOT_FOUND_USER)
+            follow.profile(userId) ?: run {
+                initializeCode(userId)
+                checkNotNull(follow.profile(userId))
+            }
         }
-        val counts = follow.counts(userId)
-        return FriendProfileResponse(profile.code, profile.sharing, counts.following, counts.followers)
+        return FriendProfileResponse(profile.code, profile.sharing, profile.following, profile.followers)
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -170,7 +171,7 @@ class FollowService(
         return FriendRankingResponse(
             start.atZoneSameInstant(LeagueSessionService.SEOUL_ZONE).toLocalDate(),
             end.atZoneSameInstant(LeagueSessionService.SEOUL_ZONE).toLocalDate(),
-            follow.counts(userId).following,
+            follow.followingCount(userId),
             entries
         )
     }

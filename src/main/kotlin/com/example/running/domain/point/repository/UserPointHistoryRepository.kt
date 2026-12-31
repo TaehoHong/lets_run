@@ -4,7 +4,6 @@ import com.example.running.domain.point.entity.QPointType.Companion.pointType
 import com.example.running.domain.point.entity.QUserPointHistory.Companion.userPointHistory
 import com.example.running.domain.point.entity.UserPointHistory
 import com.querydsl.core.BooleanBuilder
-import com.querydsl.core.types.dsl.Expressions
 import com.querydsl.jpa.impl.JPAQueryFactory
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.stereotype.Repository
@@ -19,7 +18,6 @@ interface UserPointHistoryRepository: JpaRepository<UserPointHistory, Long>, QUs
 interface QUserPointHistoryRepository {
 
     fun findAll(userId: Long, cursor: Long?, isEarned: Boolean?, startCreatedDatetime: OffsetDateTime?, size: Int): List<UserPointHistory>
-    fun existsBy(userId: Long, cursor: Long?, isEarned: Boolean?, startCreatedDatetime: OffsetDateTime?): Boolean
 }
 
 @Repository
@@ -32,17 +30,9 @@ class QUserPointHistoryRepositoryImpl(
         return queryFactory.selectFrom(userPointHistory)
             .innerJoin(userPointHistory.pointType, pointType).fetchJoin()
             .where(getBooleanBuilder(userId, cursor, isEarned, startCreatedDatetime))
-            .limit(size.toLong())
+            .limit(size + 1L)
             .orderBy(userPointHistory.id.desc())
             .fetch()
-    }
-
-    override fun existsBy(userId: Long, cursor: Long?, isEarned: Boolean?, startCreatedDatetime: OffsetDateTime?): Boolean {
-        return queryFactory.select(Expressions.TRUE)
-            .from(userPointHistory)
-            .where(getBooleanBuilder(userId, cursor, isEarned, startCreatedDatetime))
-            .limit(1)
-            .fetchOne() ?: false
     }
 
     private fun getBooleanBuilder(userId: Long, cursor: Long?, isEarned: Boolean?, startCreatedDatetime: OffsetDateTime?): BooleanBuilder {

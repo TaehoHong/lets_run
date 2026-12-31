@@ -1,6 +1,6 @@
 package com.example.running.domain.running.service.dto
 
-import com.example.running.domain.running.entity.RunningRecord
+import com.example.running.domain.running.repository.RunningStatisticRow
 import com.example.running.domain.running.enums.RunningStatisticType
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -8,7 +8,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 
 class RunningStatistics(
-    runningRecords: List<RunningRecord>, statisticType: RunningStatisticType,
+    runningRecords: List<RunningStatisticRow>, statisticType: RunningStatisticType,
     private val timeZone: ZoneId = ZoneOffset.UTC
 ) {
     val statisticType: RunningStatisticType
@@ -21,23 +21,21 @@ class RunningStatistics(
 
     init {
         this.statisticType = statisticType
-        this.totalDistance = runningRecords.sumOf { it.distance }
-        this.totalDurationSec = runningRecords.sumOf { it.durationSec }
-        this.averageDistance = if (runningRecords.isNotEmpty()) {
-            (this.totalDistance / runningRecords.size).toInt()
-        } else 0
-        this.averagePaceSec = runningPace(this.totalDurationSec.toDouble(), this.totalDistance.toLong()) ?: 0.0
-        this.runningCount = runningRecords.size
-        this.chartData = makeChartData(runningRecords)
-    }
-
-    private fun makeChartData(runningRecords: List<RunningRecord>): List<RunningChartDto> {
-        return runningRecords.groupBy { groupKeyByStatisticType(it.startDatetime) }
-            .map { entry ->
-                entry.value.fold(RunningChartDto(entry.key.toString())) { dto, record ->
-                    dto.addData(record.distance, record.durationSec)
-                }
-            }
+        val buckets = linkedMapOf<LocalDate, RunningChartDto>()
+        var distance = 0
+        var durationSec = 0L
+        for (record in runningRecords) {
+            distance += record.distance
+            durationSec += record.durationSec
+            val day = groupKeyByStatisticType(record.startDatetime)
+            buckets.getOrPut(day) { RunningChartDto(day.toString()) }.addData(record.distance, record.durationSec)
+        }
+        totalDistance = distance
+        totalDurationSec = durationSec
+        runningCount = runningRecords.size
+        averageDistance = if (runningCount > 0) distance / runningCount else 0
+        averagePaceSec = runningPace(durationSec.toDouble(), distance.toLong()) ?: 0.0
+        chartData = buckets.values.toList()
     }
 
     fun groupKeyByStatisticType(dateTime: OffsetDateTime): LocalDate {

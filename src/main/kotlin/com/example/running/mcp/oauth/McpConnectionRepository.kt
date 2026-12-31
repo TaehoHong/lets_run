@@ -86,22 +86,25 @@ class McpConnectionRepository(private val jdbc: NamedParameterJdbcTemplate) {
         ),
     ) == 1
 
-    fun recordUse(key: McpConnectionKey, usedAt: Instant) {
+    fun recordUse(connection: McpConnection, usedAt: Instant) {
         jdbc.update(
             """
             UPDATE mcp_connection SET last_used_datetime = :usedAt
-            WHERE user_id = :userId AND ai_service = :aiService AND last_used_datetime < :usedAt
+            WHERE user_id = :userId AND ai_service = :aiService
+                AND authorization_code_hash = :codeHash AND last_used_datetime < :usedAt
             """.trimIndent(),
-            mapOf("userId" to key.userId, "aiService" to key.aiService, "usedAt" to utc(usedAt)),
+            mapOf("userId" to connection.key.userId, "aiService" to connection.key.aiService,
+                "codeHash" to connection.authorizationCodeHash, "usedAt" to utc(usedAt)),
         )
     }
 
-    fun delete(key: McpConnectionKey) {
-        jdbc.update(
-            "DELETE FROM mcp_connection WHERE user_id = :userId AND ai_service = :aiService",
-            mapOf("userId" to key.userId, "aiService" to key.aiService),
-        )
-    }
+    fun delete(key: McpConnectionKey, authorizationCodeHash: String? = null): Boolean = jdbc.update(
+        """
+        DELETE FROM mcp_connection WHERE user_id = :userId AND ai_service = :aiService
+            AND (:codeHash IS NULL OR authorization_code_hash = :codeHash)
+        """.trimIndent(),
+        mapOf("userId" to key.userId, "aiService" to key.aiService, "codeHash" to authorizationCodeHash),
+    ) == 1
 
     fun deleteUnusedSince(cutoff: Instant) {
         jdbc.update("DELETE FROM mcp_connection WHERE last_used_datetime <= :cutoff", mapOf("cutoff" to utc(cutoff)))

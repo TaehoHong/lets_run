@@ -64,7 +64,7 @@ class ItemPurchaseService(
             else points += price
         }
         // 러닝 적립도 포인트 잔액을 잠근 다음 회원을 참조하는 이력을 쓴다.
-        if (points > 0) userPointService.verifyPoint(userId, points)
+        val balance = if (points > 0) userPointService.lockBalanceForPurchase(userId, points) else null
         users.findByIdForUpdate(userId)?.takeIf { it.isEnabled && !it.isDeleted }
             ?: throw ApiException("사용자를 찾을 수 없습니다.", HttpStatus.NOT_FOUND)
         userItemService.verifyUserNotHaveItems(userId, itemIds)
@@ -77,7 +77,7 @@ class ItemPurchaseService(
         for (grant in granted) {
             val item = grant.item
             if (item.id !in paidPrices && item.point > 0) {
-                userPointService.updatePoint(PointUsageDto(userId = userId, point = -item.point,
+                userPointService.updateLockedBalance(checkNotNull(balance), PointUsageDto(userId = userId, point = -item.point,
                     pointTypeId = PointTypeName.PURCHASE_ITEM.id, itemId = item.id))
             }
         }

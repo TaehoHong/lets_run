@@ -95,7 +95,9 @@ class BillingPurchase(
         status = newStatus
         if (status == PurchaseStatus.GRANTED && grantedDatetime == null) grantedDatetime = now
         revokedDatetime = if (status == PurchaseStatus.REVOKED) revokedDatetime ?: now else null
-        val completed = if (paidCurrencyAmount != null) purchase.consumed else purchase.acknowledged
-        if (completed && acknowledgedDatetime == null) acknowledgedDatetime = now
+        if (isAcknowledgedByStore(purchase) && acknowledgedDatetime == null) acknowledgedDatetime = now
     }
+
+    fun isAcknowledgedByStore(purchase: VerifiedPurchase): Boolean =
+        if (paidCurrencyAmount != null) purchase.consumed else purchase.acknowledged
 }

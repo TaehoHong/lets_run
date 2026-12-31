@@ -27,7 +27,7 @@ class RunningImportAcceptanceTest {
     private val points = mock(UserPointService::class.java)
     private val league = mock(LeagueService::class.java)
     private val validation = RunningValidationService()
-    private val acceptance = RunningAcceptanceService(records, items, configuration, points, league,
+    private val acceptance = RunningAcceptanceService(records, items, points, league,
         mock(NotificationService::class.java), mock(RunningRecordService::class.java), validation)
     private val service = RunningImportService(records, items, configuration, acceptance, validation, mock(RunningRecordService::class.java), mock(NotificationService::class.java))
     private val start = OffsetDateTime.parse("2026-10-01T00:00:00Z")

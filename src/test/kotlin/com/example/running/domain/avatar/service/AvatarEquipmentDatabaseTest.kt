@@ -588,6 +588,17 @@ class AvatarEquipmentDatabaseTest @Autowired constructor(
     }
 
     @Test
+    fun `one purchase deducts the total and records each point item once`() {
+        fund()
+        val shirts = listOf(item("New_Cloth_05"), item("New_Cloth_06"), item("New_Cloth_08"))
+        purchase.purchase(me.id, shirts)
+        assertEquals(100000 - shirts.sumOf(::price), balance())
+        assertEquals(100000 + ledger(), balance())
+        val entries = jdbc.queryForList("SELECT item_id FROM user_point_history WHERE user_id=?", Long::class.java, me.id)
+        assertEquals(shirts.sorted(), entries.sorted())
+    }
+
+    @Test
     fun `concurrent purchases and a running reward preserve both ledger and balance`() {
         fund()
         val shirt = item("New_Cloth_08")

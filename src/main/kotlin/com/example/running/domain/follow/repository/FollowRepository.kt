@@ -3,23 +3,25 @@ package com.example.running.domain.follow.repository
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.stereotype.Repository
 
-data class FriendProfile(val code: String, val sharing: Boolean)
+data class FriendProfile(val code: String, val sharing: Boolean, val following: Int, val followers: Int)
 data class FriendMember(val id: Long, val nickname: String)
 data class FriendLookup(val member: FriendMember, val following: Boolean)
 data class InvitationLink(val id: Long, val inviter: FriendMember)
 data class ReceivedInvitation(val id: Long, val inviter: FriendMember, val status: String)
-data class FollowCounts(val following: Int, val followers: Int)
 
 @Repository
 class FollowRepository(private val jdbc: NamedParameterJdbcTemplate) {
 
     fun profile(userId: Long): FriendProfile? = jdbc.query(
         """
-        SELECT u.friend_code, COALESCE(c.share_distance, FALSE)
+        SELECT u.friend_code, COALESCE(c.share_distance, FALSE), ($FOLLOWING_COUNT), (
+            SELECT COUNT(*) FROM user_follow f JOIN user u ON u.id = f.follower_id
+            WHERE f.following_id = :userId AND $ACTIVE_USER
+        )
         FROM user u LEFT JOIN user_configuration c ON c.user_id = u.id
-        WHERE u.id = :userId AND u.friend_code IS NOT NULL
+        WHERE u.id = :userId AND $ACTIVE_USER AND u.friend_code IS NOT NULL
         """.trimIndent(), mapOf("userId" to userId)
-    ) { rs, _ -> FriendProfile(rs.getString(1), rs.getBoolean(2)) }.singleOrNull()
+    ) { rs, _ -> FriendProfile(rs.getString(1), rs.getBoolean(2), rs.getInt(3), rs.getInt(4)) }.singleOrNull()
 
     fun assignCode(userId: Long, code: String) {
         jdbc.update(
@@ -96,17 +98,8 @@ class FollowRepository(private val jdbc: NamedParameterJdbcTemplate) {
         )
     }
 
-    fun counts(userId: Long): FollowCounts = jdbc.query(
-        """
-        SELECT (
-            SELECT COUNT(*) FROM user_follow f JOIN user u ON u.id = f.following_id
-            WHERE f.follower_id = :userId AND $ACTIVE_USER
-        ) AS following_count, (
-            SELECT COUNT(*) FROM user_follow f JOIN user u ON u.id = f.follower_id
-            WHERE f.following_id = :userId AND $ACTIVE_USER
-        ) AS follower_count
-        """.trimIndent(), mapOf("userId" to userId)
-    ) { rs, _ -> FollowCounts(rs.getInt("following_count"), rs.getInt("follower_count")) }.single()
+    fun followingCount(userId: Long): Int =
+        checkNotNull(jdbc.queryForObject(FOLLOWING_COUNT, mapOf("userId" to userId), Int::class.java))
 
     fun following(userId: Long): List<FriendMember> = jdbc.query(
         """
@@ -188,5 +181,9 @@ class FollowRepository(private val jdbc: NamedParameterJdbcTemplate) {
     private companion object {
         const val ACTIVE_LINK = "l.status = 'ACTIVE' AND (l.expired_datetime IS NULL OR l.expired_datetime > CURRENT_TIMESTAMP)"
         const val ACTIVE_USER = "u.is_enabled = TRUE AND u.is_deleted = FALSE"
+        const val FOLLOWING_COUNT = """
+            SELECT COUNT(*) FROM user_follow f JOIN user u ON u.id = f.following_id
+            WHERE f.follower_id = :userId AND $ACTIVE_USER
+        """
     }
 }

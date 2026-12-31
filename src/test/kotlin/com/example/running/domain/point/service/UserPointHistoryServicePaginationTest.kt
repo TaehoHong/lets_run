@@ -17,11 +17,19 @@ class UserPointHistoryServicePaginationTest {
         val start = OffsetDateTime.parse("2026-01-01T00:00:00Z")
         val last = UserPointHistory(id = 90, userId = 7, pointType = PointType(1), point = 10)
         `when`(repository.findAll(7, 100, true, start, 30)).thenReturn(listOf(last))
-        `when`(repository.existsBy(7, 90, true, start)).thenReturn(false)
-        `when`(repository.existsBy(7, 100, true, start)).thenReturn(true)
         val result = service.search(7, true, 100, 30, start)
         assertEquals(90L, result.cursor)
         assertFalse(result.hasNext)
+    }
+
+    @Test
+    fun `extra history row stays outside the page and does not advance the cursor`() {
+        val rows = listOf(90L, 80L).map { UserPointHistory(id = it, userId = 7, pointType = PointType(1), point = 10) }
+        `when`(repository.findAll(7, 100, true, null, 1)).thenReturn(rows)
+        val page = service.search(7, true, 100, 1, null)
+        assertEquals(90L, page.content.single().id)
+        assertEquals(90L, page.cursor)
+        assertTrue(page.hasNext)
     }
 
     @Test

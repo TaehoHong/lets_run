@@ -1,5 +1,6 @@
 package com.example.running.domain.running.service
 
+import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.entity.RunningRecordItem
 import com.example.running.domain.running.repository.RunningRecordRepository
 import com.example.running.domain.running.repository.RunningRecordItemRepository
@@ -10,6 +11,7 @@ import java.time.ZoneOffset
 import java.time.Instant
 import com.example.running.domain.user.service.UserConfigurationService
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 
 @Service
@@ -25,6 +27,14 @@ class RunningRecordItemService(
         configurations.getOrCreateForUpdate(userId)
         val record = runningRecordRepository.findOwnedForUpdate(runningRecordId, userId)
             ?: throw ApiException(ApiError.NOT_AUTHORIZED)
+        saveItems(record, runningRecordItemDtos, receivedAt, newRecord = false)
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    internal fun saveItems(
+        record: RunningRecord, runningRecordItemDtos: List<RunningRecordItemDto>,
+        receivedAt: Instant, newRecord: Boolean,
+    ) {
         runningRecordItemDtos.forEach { item ->
             validation.metrics(!item.startDateTime.isBefore(record.startDatetime))
             record.endDatetime?.let { validation.metrics(!item.endDateTime.isAfter(it)) }
@@ -32,8 +42,14 @@ class RunningRecordItemService(
             validation.validate(item.startDateTime, item.endDateTime, item.distance, item.durationSec,
                 item.cadence, item.heartRate, 0, receivedAt, item.gpsPoints)
         }
-        val byOrder = runningRecordItemRepository.findAllByRunningRecord_IdOrderByOrderIndexAsc(runningRecordId)
-            .groupByTo(mutableMapOf()) { it.orderIndex }
+        val byOrder = mutableMapOf<Short, MutableList<RunningRecordItem>>()
+        if (!newRecord) {
+            val indexes = runningRecordItemDtos.mapTo(mutableSetOf()) { it.orderIndex }
+            indexes.chunked(Short.MAX_VALUE.toInt()).forEach { batch ->
+                runningRecordItemRepository.findAllByRunningRecord_IdAndOrderIndexIn(record.id, batch)
+                    .groupByTo(byOrder) { it.orderIndex }
+            }
+        }
 
         runningRecordItemDtos.mapNotNull { item ->
             val candidates = byOrder.getOrPut(item.orderIndex) { mutableListOf() }

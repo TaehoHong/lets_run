@@ -27,12 +27,11 @@ class UserAccountService(
     fun linkAccount(userId: Long, email: String, accountType: AccountTypeName, refreshToken: String?): UserAccount {
         // Linking checks email across providers. Sign-up takes the corresponding provider lock.
         userAccountRepository.lockProviders(AccountTypeName.entries.map { it.id })
-        val owner = userRepository.findByIdForUpdate(userId) ?: throw ApiException(ApiError.NOT_FOUND_USER)
-        if (!owner.isEnabled || owner.isDeleted) throw ApiException(ApiError.NOT_FOUND_USER)
+        val owner = userRepository.findActiveByIdForShare(userId) ?: throw ApiException(ApiError.NOT_FOUND_USER)
         verifyEmailIsNotExists(email)
         val linked = save(owner, email, accountType = accountType)
         if (accountType == AccountTypeName.APPLE && refreshToken != null) {
-            oAuthTokenService.saveOrUpdate(linked, refreshToken)
+            oAuthTokenService.saveForNewAccount(linked, refreshToken)
         }
         return linked
     }

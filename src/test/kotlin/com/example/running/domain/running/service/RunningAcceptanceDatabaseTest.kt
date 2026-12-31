@@ -33,6 +33,7 @@ import com.example.running.domain.point.service.UserPointHistoryService
 import com.example.running.domain.point.service.UserPointService
 import com.example.running.domain.running.controller.dto.ImportRunningBatchRequest
 import com.example.running.domain.running.controller.dto.ImportRunningRecordRequest
+import com.example.running.domain.running.controller.dto.RunningRecordSearchRequest
 import com.example.running.domain.running.entity.RunningRecord
 import com.example.running.domain.running.entity.RunningRecordItem
 import com.example.running.domain.running.enums.RunningAcceptanceStatus
@@ -53,6 +54,8 @@ import com.example.running.domain.user.repository.QUserRepositoryImpl
 import com.example.running.domain.user.repository.UserConfigurationRepository
 import com.example.running.domain.user.repository.UserRepository
 import com.example.running.domain.user.service.UserConfigurationService
+import com.example.running.exception.ApiError
+import com.example.running.exception.ApiException
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.querydsl.jpa.impl.JPAQueryFactory
 import jakarta.persistence.EntityManager
@@ -109,6 +112,7 @@ class RunningAcceptanceDatabaseTest {
     private lateinit var queries: QRunningRecordRepositoryImpl
     private lateinit var imports: RunningImportService
     private lateinit var recordService: RunningRecordService
+    private lateinit var startService: RunningStartService
     private lateinit var shoes: ShoeService
     private var userId: Long = 0
     private val notifications = mock(NotificationService::class.java)
@@ -160,14 +164,17 @@ class RunningAcceptanceDatabaseTest {
         shoes = ShoeService(repositoryFactory.getRepository(ShoeRepository::class.java,
             RepositoryFragments.just(QShoeRepositoryImpl(queryFactory))), configurations)
         recordService = RunningRecordService(records, shoes, configurations, validation)
-        val acceptance = RunningAcceptanceService(records, items, configurations, points,
-            league, notifications, recordService, validation)
-        // Use the production entry point's @Transactional metadata, not a test-only transaction around imports.
-        val target = RunningImportService(records, items, configurations, acceptance, validation, recordService, notifications)
-        imports = ProxyFactory(target).apply {
+
+        // Use each production entry point's @Transactional metadata.
+        fun transactionalProxy(target: Any) = ProxyFactory(target).apply {
             isProxyTargetClass = true
             addAdvice(TransactionInterceptor(manager, AnnotationTransactionAttributeSource()))
-        }.proxy as RunningImportService
+        }.proxy
+        startService = transactionalProxy(RunningStartService(recordService, users)) as RunningStartService
+        val acceptance = RunningAcceptanceService(records, items, points,
+            league, notifications, recordService, validation)
+        val target = RunningImportService(records, items, configurations, acceptance, validation, recordService, notifications)
+        imports = transactionalProxy(target) as RunningImportService
         userId = transaction.execute {
             val user = User(0)
             em.persist(user)
@@ -187,9 +194,43 @@ class RunningAcceptanceDatabaseTest {
     }
 
     @Test
+    fun `a pending run start is rejected when withdrawal commits`() {
+        val startRequested = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val pendingStart = transaction.execute {
+                users.findByIdForUpdate(userId)!!.withdraw()
+                em.flush()
+                val request = executor.submit(Callable {
+                    startRequested.countDown()
+                    assertFailsWith<ApiException> { startService.startRecord(userId, start) }
+                })
+                assertTrue(startRequested.await(10, TimeUnit.SECONDS))
+                assertFailsWith<TimeoutException> { request.get(200, TimeUnit.MILLISECONDS) }
+                request
+            }!!
+            assertEquals(ApiError.NOT_FOUND_USER.status, pendingStart.get(10, TimeUnit.SECONDS).status)
+            assertEquals(0L, records.count())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `starting a run does not create missing user settings`() {
+        jdbc.update("DELETE FROM user_configuration WHERE user_id = ?", userId)
+
+        val draft = startService.startRecord(userId, start)
+
+        assertTrue(records.existsById(draft.id))
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM user_configuration WHERE user_id = ?",
+            Int::class.java, userId))
+        assertEquals(userId, transaction.execute { configurations.getOrCreate(userId).userId })
+    }
+
+    @Test
     fun `concurrent registrations leave one main but new runs start unlinked and preserve the offline draft`() {
-        val starts = RunningStartService(recordService, configurations)
-        val draft = transaction.execute { starts.startRecord(userId, start).id }!!
+        val draft = startService.startRecord(userId, start).id
         val barrier = CyclicBarrier(2)
         val executor = Executors.newFixedThreadPool(2)
         try {
@@ -202,7 +243,7 @@ class RunningAcceptanceDatabaseTest {
             val registered = registrations.map { it.get(10, TimeUnit.SECONDS) }
             val main = jdbc.queryForList("SELECT id FROM shoe WHERE user_id=? AND is_main=1", Long::class.java, userId).single()
             assertTrue(main in registered)
-            val fresh = transaction.execute { starts.startRecord(userId, start.plusHours(1)).id }!!
+            val fresh = startService.startRecord(userId, start.plusHours(1)).id
             assertNull(jdbc.queryForObject("SELECT shoe_id FROM running_record WHERE id=?", Long::class.javaObjectType, fresh))
             assertEquals(false, jdbc.queryForObject("SELECT is_end FROM running_record WHERE id=?", Boolean::class.java, draft))
         } finally {
@@ -297,6 +338,27 @@ class RunningAcceptanceDatabaseTest {
             jdbc.queryForObject("SELECT start_datetime FROM running_record_item", LocalDateTime::class.java))
         assertEquals(LocalDateTime.parse("2026-10-24T12:00:10"),
             jdbc.queryForObject("SELECT end_datetime FROM running_record_item", LocalDateTime::class.java))
+    }
+
+    @Test
+    fun `list projection preserves accepted fields and statistics use the same completed runs`() {
+        imports.importBatch(userId, batch("first"), receipt)
+        imports.importBatch(userId, batch("second", start.plusHours(1)), receipt)
+        val first = recordService.getDtoCursorPage(userId, RunningRecordSearchRequest(size = 1))
+        val latest = first.content.single()
+        assertEquals(latest.id, first.cursor)
+        assertTrue(first.hasNext)
+        assertEquals(start.plusHours(1).toInstant(), latest.startDatetime.toInstant())
+        assertEquals(RunningRecordSource.HEALTH, latest.source)
+        assertEquals("test.recording.source", latest.sourceAppId)
+        assertEquals(RunningAcceptanceStatus.ACCEPTED, latest.acceptanceStatus)
+        assertTrue(latest.pointAwarded)
+        val second = recordService.getDtoCursorPage(userId, RunningRecordSearchRequest(first.cursor, size = 1))
+        assertEquals(start.toInstant(), second.content.single().startDatetime.toInstant())
+        assertFalse(second.hasNext)
+        val rows = queries.findStatisticRows(userId, start, start.plusHours(1))
+        assertEquals(2000, rows.sumOf { it.distance })
+        assertEquals(1200L, rows.sumOf { it.durationSec })
     }
 
     @Test

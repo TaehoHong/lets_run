@@ -9,6 +9,8 @@ import com.example.running.domain.payment.enums.StorePlatformCode
 import com.querydsl.jpa.impl.JPAQueryFactory
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
@@ -30,11 +32,11 @@ interface BillingPurchaseRepository: JpaRepository<BillingPurchase, Long>, QBill
 
     @Transactional
     @Modifying
-    @Query("""
-        update BillingPurchase p set p.nextRetryDatetime = :nextRetry, p.retryCount = p.retryCount + 1,
-            p.version = p.version + 1 where p.id = :id and p.version = :version
-    """)
-    fun rescheduleAfterFailure(id: Long, version: Long, nextRetry: Instant)
+    @Query(value = """
+        UPDATE billing_purchase SET next_retry_datetime = TIMESTAMPADD(SECOND, :delaySeconds, UTC_TIMESTAMP(3)),
+            retry_count = retry_count + 1, version = version + 1 WHERE id = :id AND version = :version
+    """, nativeQuery = true)
+    fun rescheduleAfterFailure(id: Long, version: Long, delaySeconds: Long)
 }
 
 interface QBillingPurchaseRepository {
@@ -86,6 +88,7 @@ class ClaimedPurchase(
 )
 
 interface BillingPurchaseJdbcRepository {
+    fun databaseTime(): Instant
     fun claimNextDuePurchase(platform: StorePlatformCode, lease: Duration): ClaimedPurchase?
 }
 
@@ -94,6 +97,9 @@ class BillingPurchaseJdbcRepositoryImpl(
     private val jdbc: JdbcClient,
     private val store: StoreContext,
 ) : BillingPurchaseJdbcRepository {
+    override fun databaseTime(): Instant = jdbc.sql("SELECT UTC_TIMESTAMP(3)")
+        .query(LocalDateTime::class.java).single().toInstant(ZoneOffset.UTC)
+
     override fun claimNextDuePurchase(platform: StorePlatformCode, lease: Duration): ClaimedPurchase? {
         val claim = jdbc.sql("""
             SELECT b.id, b.store_sku, b.purchase_key_hash, b.purchase_key_encrypted, b.version + 1 AS version, b.retry_count

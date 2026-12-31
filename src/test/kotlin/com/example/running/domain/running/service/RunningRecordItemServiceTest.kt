@@ -26,7 +26,7 @@ class RunningRecordItemServiceTest {
 
     private fun allowOwner() {
         `when`(records.findOwnedForUpdate(10, 1)).thenReturn(RunningRecord(id = 10, user = com.example.running.domain.user.entity.User(1), startDatetime = timestamp))
-        `when`(items.findAllByRunningRecord_IdOrderByOrderIndexAsc(10)).thenAnswer { stored.toList() }
+        `when`(items.findAllByRunningRecord_IdAndOrderIndexIn(10, listOf(0.toShort()))).thenAnswer { stored.toList() }
         doAnswer { call -> stored.addAll(call.getArgument<List<RunningRecordItem>>(0)); null }
             .`when`(items).saveInBatch(anyList())
     }
@@ -35,6 +35,7 @@ class RunningRecordItemServiceTest {
     fun `identical items in one batch are stored once without collapsing different values at the same index`() {
         allowOwner()
         service.save(1, 10, listOf(item(), item(), item(11), item(11)))
+        verify(items).findAllByRunningRecord_IdAndOrderIndexIn(10, listOf(0.toShort()))
         assertEquals(listOf(10, 11), stored.map { it.distance })
     }
 

@@ -23,21 +23,25 @@ class UserPointService(
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    fun verifyPoint(userId: Long, point: Long) {
-        if (balanceForUpdate(userId).point < point) {
+    internal fun lockBalanceForPurchase(userId: Long, requiredPoints: Long): UserPoint {
+        val balance = balanceForUpdate(userId)
+        if (balance.point < requiredPoints) {
             throw ApiException("포인트가 부족합니다.", HttpStatus.BAD_REQUEST)
         }
+        return balance
     }
 
     @Transactional(rollbackFor = [Exception::class])
     fun updatePoint(pointUsageDto: PointUsageDto): UserPoint {
-        return balanceForUpdate(pointUsageDto.userId).apply {
-            this.point += pointUsageDto.point
-        }.let {
-            userPointRepository.save(it)
-        }.also {
-            userPointHistoryService.save(pointUsageDto)
-        }
+        return updateLockedBalance(balanceForUpdate(pointUsageDto.userId), pointUsageDto)
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    internal fun updateLockedBalance(balance: UserPoint, usage: PointUsageDto): UserPoint {
+        check(balance.userId == usage.userId)
+        balance.updatePoint(usage.point)
+        userPointHistoryService.save(usage)
+        return balance
     }
 
     @Transactional

@@ -32,6 +32,10 @@ import org.springframework.stereotype.Repository
 
 @Repository
 interface UserRepository : JpaRepository<User, Long>, QUserRepository {
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select owner from User owner where owner.id = :id and owner.isEnabled = true and owner.isDeleted = false")
+    fun findActiveByIdForShare(id: Long): User?
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select owner from User owner where owner.id = :id")
     fun findByIdForUpdate(id: Long): User?

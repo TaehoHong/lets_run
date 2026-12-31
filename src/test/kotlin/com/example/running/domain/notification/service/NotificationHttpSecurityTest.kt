@@ -11,6 +11,7 @@ import com.example.running.security.service.CustomAccessDeniedHandler
 import com.example.running.security.service.JwtAuthenticationEntryPoint
 import com.example.running.security.service.TokenService
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.jsonwebtoken.Jwts
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import jakarta.servlet.Filter
 import org.junit.jupiter.api.AfterEach
@@ -58,10 +59,9 @@ class NotificationHttpSecurityTest {
             refresh()
         }
         val tokens = context.getBean(TokenService::class.java)
-        `when`(tokens.verify("Bearer user")).thenReturn(true)
-        `when`(tokens.getId("user")).thenReturn("7")
-        `when`(tokens.getEmail("user")).thenReturn("test")
-        `when`(tokens.getAuthorityType("user")).thenReturn(AuthorityType.USER)
+        `when`(tokens.verify("Bearer user")).thenReturn(
+            Jwts.claims().id("7").subject("test").add("role", AuthorityType.USER.role).build()
+        )
         service = context.getBean(NotificationService::class.java)
         mvc = MockMvcBuilders.webAppContextSetup(context)
             .addFilters<org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder>(context.getBean("springSecurityFilterChain", Filter::class.java))

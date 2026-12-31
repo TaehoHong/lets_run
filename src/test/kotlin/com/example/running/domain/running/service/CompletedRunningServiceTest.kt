@@ -50,7 +50,7 @@ class CompletedRunningServiceTest {
     private val notifications = mock(NotificationService::class.java)
     private val validation = RunningValidationService()
     private val recordService = RunningRecordService(records, mock(ShoeService::class.java), configurations, validation)
-    private val acceptance = RunningAcceptanceService(records, itemRepository, configurations, points, league, notifications, recordService, validation)
+    private val acceptance = RunningAcceptanceService(records, itemRepository, points, league, notifications, recordService, validation)
     private val service = CompletedRunningService(records, configurations,
         RunningRecordItemService(itemRepository, records, configurations, validation),
         RunningEndService(recordService, points, records, configurations, acceptance), validation)
@@ -75,6 +75,8 @@ class CompletedRunningServiceTest {
         `when`(records.markPointAwardedIfEligible(1, 10)).thenReturn(true)
         `when`(points.getOrCreateByUserId(1)).thenReturn(UserPoint(userId = 1))
         assertEquals("CREATED", service.complete(1, request).status)
+        verify(configurations, times(1)).getOrCreateForUpdate(1)
+        verify(itemRepository, never()).findAllByRunningRecord_IdOrderByOrderIndexAsc(10)
         assertEquals(1790813400, record.endDatetime!!.toEpochSecond())
         assertEquals(1500, record.distance)
         assertTrue(record.isEnd)

@@ -14,6 +14,7 @@ import com.example.running.domain.user.service.UserConfigurationService
 import java.time.Instant
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 
 @Service
@@ -31,13 +32,9 @@ class RunningRecordService(
 
     @Transactional(readOnly = true)
     fun getDtoCursorPage(userId: Long, request: RunningRecordSearchRequest): CursorResult<RunningRecordDto>  {
-        val runningRecordDtos = runningRecordRepository.findAllByCursor(userId, request)
-            .map { RunningRecordDto(it) }
-
-        val cursor = runningRecordDtos.lastOrNull()?.id
-        val hasNext = cursor != null && runningRecordRepository.existsByCursor(userId, cursor, request)
-
-        return CursorResult(runningRecordDtos, cursor, hasNext)
+        val rows = runningRecordRepository.findAllByCursor(userId, request)
+        val content = rows.take(request.size)
+        return CursorResult(content, content.lastOrNull()?.id, content.isNotEmpty() && rows.size > request.size)
     }
 
     @Transactional(readOnly = true)
@@ -80,6 +77,12 @@ class RunningRecordService(
     fun updateRecord(updateDto: RunningRecordUpdateDto, receivedAt: Instant = Instant.now()): RunningRecord {
         configurations.getOrCreateForUpdate(updateDto.userId)
         val record = getByIdAndUserId(updateDto.runningRecordId, updateDto.userId)
+        return updateLockedRecord(record, updateDto, receivedAt)
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    internal fun updateLockedRecord(record: RunningRecord, updateDto: RunningRecordUpdateDto, receivedAt: Instant): RunningRecord {
+        require(record.id == updateDto.runningRecordId && record.user.id == updateDto.userId)
         val previousShoeId = record.shoe?.id
         val selectedShoe = updateDto.shoeId?.let { shoeService.getActiveShoe(updateDto.userId, it) }
         return record.apply {

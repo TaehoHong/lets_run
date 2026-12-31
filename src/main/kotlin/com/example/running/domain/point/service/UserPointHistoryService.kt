@@ -27,11 +27,9 @@ class UserPointHistoryService(
     }
 
     @Transactional(readOnly = true)
-    fun search(userId: Long, isEarned: Boolean?, cursor: Long?,size: Int, startCreatedDatetime: OffsetDateTime?): CursorResult<UserPointHistory> {
-        val content = userPointHistoryRepository.findAll(userId, cursor, isEarned, startCreatedDatetime, size)
-        val hasNext = content.lastOrNull()?.id?.let {
-            userPointHistoryRepository.existsBy(userId, it, isEarned, startCreatedDatetime)
-        } ?: false
-        return CursorResult(content, content.lastOrNull()?.id, hasNext)
+    fun search(userId: Long, isEarned: Boolean?, cursor: Long?, size: Int, startCreatedDatetime: OffsetDateTime?): CursorResult<UserPointHistory> {
+        val rows = userPointHistoryRepository.findAll(userId, cursor, isEarned, startCreatedDatetime, size)
+        val content = rows.take(size)
+        return CursorResult(content, content.lastOrNull()?.id, content.isNotEmpty() && rows.size > size)
     }
 }

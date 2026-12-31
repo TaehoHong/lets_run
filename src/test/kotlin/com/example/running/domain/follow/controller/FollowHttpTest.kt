@@ -20,6 +20,7 @@ import com.example.running.security.service.CustomAccessDeniedHandler
 import com.example.running.security.service.JwtAuthenticationEntryPoint
 import com.example.running.security.service.TokenService
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.jsonwebtoken.Jwts
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import jakarta.servlet.Filter
 import org.junit.jupiter.api.AfterEach
@@ -76,9 +77,9 @@ class FollowHttpTest {
         }
         friends = context.getBean(FollowService::class.java)
         val tokens = context.getBean(TokenService::class.java)
-        `when`(tokens.getId("runner")).thenReturn("7")
-        `when`(tokens.getEmail("runner")).thenReturn("runner@example.test")
-        `when`(tokens.getAuthorityType("runner")).thenReturn(AuthorityType.USER)
+        `when`(tokens.verify("Bearer runner")).thenReturn(
+            Jwts.claims().id("7").subject("runner@example.test").add("role", AuthorityType.USER.role).build()
+        )
         mvc = MockMvcBuilders.webAppContextSetup(context)
             .addFilters<DefaultMockMvcBuilder>(context.getBean("springSecurityFilterChain", Filter::class.java))
             .build()

@@ -84,6 +84,14 @@ class PurchaseLedgerService(
             throw StoreUnavailableException()
         }
 
+        // 최초 지급 요청이 승인을 맡고, 미완료 거래는 선점한 대사 작업만 재시도한다.
+        if (requiresAcknowledgement && source != ChangeSource.RECONCILIATION &&
+            status == PurchaseStatus.GRANTED && current?.status == PurchaseStatus.GRANTED &&
+            current.acknowledgedDatetime == null && current.nextRetryDatetime != null &&
+            !current.isAcknowledgedByStore(verified)) {
+            return PurchaseReceipt(current.id, result, current.version, current.retryCount, false)
+        }
+
         // 첫 지급만 스토어 결제 시각 기준으로 검사한다. 단품 환불로 기존 의상의 복원을 막지 않는다.
         if (mapping.productCode == SupporterProducts.UPGRADE && status == PurchaseStatus.GRANTED && !alreadyGranted) {
             val purchasedAt = verified.purchasedAt ?: throw InvalidPurchaseException()
@@ -102,7 +110,8 @@ class PurchaseLedgerService(
         purchase.applyVerification(verified, status, source, now)
         val needsAcknowledgement = requiresAcknowledgement && status == PurchaseStatus.GRANTED &&
             purchase.acknowledgedDatetime == null
-        purchase.nextRetryDatetime = PurchaseRetryPolicy.nextCheck(now, status, needsAcknowledgement)
+        val retryBase = if (needsAcknowledgement) purchases.databaseTime() else now
+        purchase.nextRetryDatetime = PurchaseRetryPolicy.nextCheck(retryBase, status, needsAcknowledgement)
         if (!needsAcknowledgement) purchase.retryCount = 0
         if (current == null) purchases.save(purchase)
         // 회수 가능 여부를 조회할 때 변경된 상태가 보이고, 승인에는 커밋할 버전을 전달한다.
@@ -157,7 +166,6 @@ class PurchaseLedgerService(
     }
 
     fun reschedule(id: Long, version: Long, retryCount: Int) {
-        val nextRetry = Instant.now().plus(PurchaseRetryPolicy.purchaseRetryDelay(retryCount))
-        purchases.rescheduleAfterFailure(id, version, nextRetry)
+        purchases.rescheduleAfterFailure(id, version, PurchaseRetryPolicy.purchaseRetryDelay(retryCount).seconds)
     }
 }
