@@ -1,6 +1,7 @@
 package com.example.running.domain.user.dto
 
 import com.example.running.domain.common.enums.AuthorityType
+import com.fasterxml.jackson.annotation.JsonProperty
 
 data class UserDataDto(
     val id: Long,
@@ -12,7 +13,8 @@ data class UserDataDto(
     val avatarId: Long,
     val haveRunningRecord: Boolean,
     val hairColor: String,
-    val equippedItems: MutableList<EquippedItemDto> = mutableListOf()
+    val equippedItems: MutableList<EquippedItemDto> = mutableListOf(),
+    @get:JsonProperty("isAdFree") val isAdFree: Boolean = false,
 ) {
     constructor(
         id: Long,

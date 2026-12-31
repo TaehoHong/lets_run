@@ -8,6 +8,7 @@ import com.example.running.domain.payment.exception.InvalidPurchaseException
 import com.example.running.domain.payment.service.*
 import com.example.running.domain.payment.service.dto.AvailableStoreProductDto
 import com.example.running.domain.payment.service.dto.PaymentAccountDto
+import com.example.running.domain.payment.service.dto.PaymentEntitlementsDto
 import com.example.running.domain.payment.service.dto.PurchaseResultDto
 import com.example.running.domain.payment.store.ApplePurchaseVerifier
 import com.example.running.domain.payment.store.GooglePurchaseVerifier
@@ -86,10 +87,23 @@ class PaymentHttpTest {
     fun cleanup() = context.close()
 
     @Test
-    fun `both member routes require authentication`() {
+    fun `member routes require authentication`() {
+        mvc.perform(get("/api/v1/billing/entitlements")).andExpect(status().isUnauthorized)
         mvc.perform(get("/api/v1/billing/me")).andExpect(status().isUnauthorized)
         mvc.perform(post("/api/v1/billing/verify")).andExpect(status().isUnauthorized)
         verifyNoInteractions(context.getBean(PurchaseService::class.java), context.getBean(PaymentAccountService::class.java))
+    }
+
+    @Test
+    fun `entitlements read requires no catalog or store verification`() {
+        val accounts = context.getBean(PaymentAccountService::class.java)
+        `when`(accounts.getEntitlements(7)).thenReturn(PaymentEntitlementsDto(listOf("SUPPORTER_PACK")))
+        mvc.perform(get("/api/v1/billing/entitlements").header("Authorization", "Bearer runner"))
+            .andExpect(status().isOk)
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(content().json("""{"isAdFree":true,"ownedProductCodes":["SUPPORTER_PACK"]}""", true))
+        verify(accounts, never()).getOrCreateAccount(anyLong())
+        verifyNoInteractions(context.getBean(PurchaseService::class.java))
     }
 
     @Test
@@ -108,7 +122,7 @@ class PaymentHttpTest {
             .andExpect(content().json("""
                 {"accountUuid":"account","products":[{"platform":"GOOGLE_PLAY","storeSku":"sku","productCode":"bundle",
                  "name":"테스트","itemIds":[1,2],"paidCurrencyAmount":null}],
-                 "ownedProductCodes":["owned"]}
+                 "ownedProductCodes":["owned"],"isAdFree":false}
             """, true))
 
         val service = context.getBean(PurchaseService::class.java)

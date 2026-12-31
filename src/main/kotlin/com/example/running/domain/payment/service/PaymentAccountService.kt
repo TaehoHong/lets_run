@@ -8,6 +8,7 @@ import com.example.running.domain.payment.port.PaymentProductCatalog
 import com.example.running.domain.payment.port.PaymentUserPort
 import com.example.running.domain.payment.repository.BillingAccountRepository
 import com.example.running.domain.payment.service.dto.PaymentAccountDto
+import com.example.running.domain.payment.service.dto.PaymentEntitlementsDto
 import com.example.running.domain.payment.store.StoreVerifierRegistry
 import java.util.UUID
 import org.springframework.stereotype.Service
@@ -21,6 +22,8 @@ class PaymentAccountService(
     private val products: PaymentProductCatalog,
     private val stores: StoreVerifierRegistry,
 ) {
+    fun getEntitlements(userId: Long) = PaymentEntitlementsDto(products.findOwnedProductCodes(userId))
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     fun getOrCreateAccount(userId: Long): PaymentAccountDto {
         val uuid = users.findActiveAccountUuid(userId) ?: createAccount(userId)

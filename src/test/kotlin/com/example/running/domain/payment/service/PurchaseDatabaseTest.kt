@@ -334,12 +334,30 @@ class PurchaseDatabaseTest @Autowired constructor(
         .filterNot { it.storeSku == sku }.map { it.productCode }.toSet()
 
     @Test
+    fun `ad removal requires a grant for this user and store environment`() {
+        tx.executeWithoutResult {
+            it.setRollbackOnly()
+            mapSupporterProducts()
+            recordProduct("AD_REMOVAL", PENDING)
+            assertFalse(accounts.getEntitlements(user.id).isAdFree)
+            recordProduct("AD_REMOVAL", GRANTED)
+            assertTrue(accounts.getEntitlements(user.id).isAdFree)
+            assertFalse(accounts.getEntitlements(user.id + 1).isAdFree)
+            jdbc.update("UPDATE billing_purchase SET environment = 'PRODUCTION' WHERE user_id = ?", user.id)
+            assertFalse(accounts.getEntitlements(user.id).isAdFree)
+        }
+    }
+
+    @Test
     fun `ad removal switches to upgrade and each refund revokes only its own benefit`() {
         tx.executeWithoutResult {
             it.setRollbackOnly()
             mapSupporterProducts()
             assertEquals(setOf("AD_REMOVAL", "SUPPORTER_PACK"), supporterOffers())
+            assertFalse(accounts.getEntitlements(user.id).isAdFree)
             recordProduct("AD_REMOVAL", GRANTED)
+            assertTrue(accounts.getEntitlements(user.id).isAdFree)
+            assertTrue(accounts.getOrCreateAccount(user.id).isAdFree)
             assertEquals(setOf("SUPPORTER_PACK_UPGRADE"), supporterOffers())
             assertEquals(0L, owned())
             recordProduct("SUPPORTER_PACK_UPGRADE", GRANTED)
@@ -350,6 +368,7 @@ class PurchaseDatabaseTest @Autowired constructor(
             assertEquals(setOf("SUPPORTER_PACK_UPGRADE"), supporterOffers())
             recordProduct("SUPPORTER_PACK_UPGRADE", GRANTED)
             recordProduct("AD_REMOVAL", CANCELED)
+            assertFalse(accounts.getEntitlements(user.id).isAdFree)
             assertEquals(setOf("AD_REMOVAL"), supporterOffers())
             recordProduct("SUPPORTER_PACK_UPGRADE", CANCELED)
             assertEquals(0L, owned())
@@ -434,6 +453,7 @@ class PurchaseDatabaseTest @Autowired constructor(
             fun ownedBackgrounds() = items.getCatalogItemPage(user.id,
                 ItemSearchRequest(itemTypeId = 5, ownership = ItemOwnership.OWNED)).content.map { it.id }
             recordProduct(pack, GRANTED)
+            assertTrue(accounts.getEntitlements(user.id).isAdFree)
             assertTrue(supporterOffers().isEmpty())
             assertTrue(ownedBackgrounds().isEmpty())
             assertEquals(3L, owned())
@@ -445,6 +465,7 @@ class PurchaseDatabaseTest @Autowired constructor(
             assertEquals(progress.ownedCount, after.ownedCount)
             assertTrue(items.getDressingItemPage(user.id, ItemSearchRequest(size = 100)).content.none { it.id == backgroundId })
             recordProduct(pack, CANCELED)
+            assertFalse(accounts.getEntitlements(user.id).isAdFree)
             assertEquals(listOf(background), accounts.getOrCreateAccount(user.id).ownedProductCodes)
             assertEquals(setOf("AD_REMOVAL", pack), supporterOffers())
             assertEquals(1L, owned())

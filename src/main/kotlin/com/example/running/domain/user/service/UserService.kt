@@ -10,6 +10,7 @@ import com.example.running.domain.notification.service.NotificationService
 import com.example.running.domain.garmin.service.GarminConnectionService
 import com.example.running.domain.common.enums.AccountTypeName
 import com.example.running.domain.common.enums.AuthorityType
+import com.example.running.domain.payment.service.PaymentAccountService
 import com.example.running.domain.user.dto.UserDataDto
 import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.repository.UserRepository
@@ -31,6 +32,7 @@ class UserService(
     private val garminConnectionService: GarminConnectionService,
     private val activityLogRetention: ActivityLogRetentionService,
     private val followRepository: FollowRepository,
+    private val paymentAccounts: PaymentAccountService,
 ) {
     @Transactional(rollbackFor = [Exception::class])
     fun save(userCreationDto: UserCreationDto): User {
@@ -53,9 +55,9 @@ class UserService(
 
 
     fun getUserDataDto(userId: Long): UserDataDto {
-        return userRepository.getUserDataDtoById(userId).apply {
-            equippedItems.removeAll { AvatarAssets.hidden(it.name) }
-        }
+        val user = userRepository.getUserDataDtoById(userId)
+        user.equippedItems.removeAll { AvatarAssets.hidden(it.name) }
+        return user.copy(isAdFree = paymentAccounts.getEntitlements(userId).isAdFree)
     }
 
     fun getUserDto(id: Long): UserDto {

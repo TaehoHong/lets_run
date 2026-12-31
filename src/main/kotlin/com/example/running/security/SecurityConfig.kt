@@ -39,7 +39,8 @@ class SecurityConfig(
 
                 authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/healthy-check", "/active-type").permitAll()
 
-                authorizeHttpRequests.requestMatchers(HttpMethod.GET, "/api/v1/billing/me").authenticated()
+                authorizeHttpRequests.requestMatchers(HttpMethod.GET,
+                    "/api/v1/billing/me", "/api/v1/billing/entitlements").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST, "/api/v1/billing/verify").authenticated()
                 authorizeHttpRequests.requestMatchers(HttpMethod.POST,
                     "/api/v1/billing/notifications/apple", "/api/v1/billing/notifications/google").permitAll()

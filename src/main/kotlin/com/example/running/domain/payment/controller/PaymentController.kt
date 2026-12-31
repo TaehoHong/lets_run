@@ -23,6 +23,9 @@ class PaymentController(
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store")
     }
 
+    @GetMapping("/entitlements")
+    fun entitlements() = authenticateWithUser { accounts.getEntitlements(it) }
+
     @GetMapping("/me")
     fun me() = authenticateWithUser { accounts.getOrCreateAccount(it) }
 

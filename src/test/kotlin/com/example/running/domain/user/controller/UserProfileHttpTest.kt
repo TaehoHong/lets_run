@@ -1,5 +1,6 @@
 package com.example.running.domain.user.controller
 
+import com.example.running.domain.common.enums.AuthorityType
 import com.example.running.domain.follow.repository.FollowRepository
 import com.example.running.common.service.S3Service
 import com.example.running.domain.activitylog.service.ActivityLogRetentionService
@@ -9,6 +10,9 @@ import com.example.running.domain.auth.service.OAuthTokenService
 import com.example.running.domain.common.enums.AccountTypeName
 import com.example.running.domain.garmin.service.GarminConnectionService
 import com.example.running.domain.notification.service.NotificationService
+import com.example.running.domain.payment.service.PaymentAccountService
+import com.example.running.domain.payment.service.dto.PaymentEntitlementsDto
+import com.example.running.domain.user.dto.UserDataDto
 import com.example.running.domain.user.entity.User
 import com.example.running.domain.user.entity.UserAccount
 import com.example.running.domain.user.repository.UserRepository
@@ -24,12 +28,14 @@ import org.springframework.mock.web.MockMultipartFile
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.*
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import java.time.LocalDateTime
 import kotlin.test.*
 
 class UserProfileHttpTest {
+    private val payments = mock(PaymentAccountService::class.java)
     private val users = mock(UserRepository::class.java)
     private val accounts = mock(UserAccountService::class.java)
     private val tokens = mock(OAuthTokenService::class.java)
@@ -39,7 +45,7 @@ class UserProfileHttpTest {
     private val activityLogRetention = mock(ActivityLogRetentionService::class.java)
     private val storage = mock(S3Service::class.java)
     private val service = UserService(accounts, users, tokens, apple, notifications, garmin, activityLogRetention,
-        mock(FollowRepository::class.java))
+        mock(FollowRepository::class.java), payments)
     private val controller = UserController(accounts, service, mock(UserConfigurationService::class.java), storage)
     private val user = User(7).apply { updateProfile("Runner", "/profile-images/7/previous.jpg") }
     private val photo = MockMultipartFile("profileImage", byteArrayOf(1))
@@ -52,6 +58,19 @@ class UserProfileHttpTest {
 
     @AfterEach
     fun cleanup() = SecurityContextHolder.clearContext()
+
+    @Test
+    fun `profile includes the authenticated users ad status without creating a billing account`() {
+        val profile = UserDataDto(7, "Runner", null, AuthorityType.USER,
+            0, emptySet(), 1, false, "#000000")
+        `when`(users.getUserDataDtoById(7)).thenReturn(profile)
+        `when`(payments.getEntitlements(7)).thenReturn(PaymentEntitlementsDto(listOf("AD_REMOVAL")))
+        MockMvcBuilders.standaloneSetup(controller).build().perform(get("/api/v1/users/me"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.isAdFree").value(true))
+            .andExpect(jsonPath("$.ownedProductCodes").doesNotExist())
+        verify(payments, never()).getOrCreateAccount(anyLong())
+    }
 
     @Test
     fun `failed Apple revocation keeps the profile and credentials until a successful retry`() {

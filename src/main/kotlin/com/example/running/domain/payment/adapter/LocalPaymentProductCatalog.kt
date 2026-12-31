@@ -79,11 +79,13 @@ class LocalPaymentProductCatalog(
             .setLockMode(LockModeType.PESSIMISTIC_READ)
             .fetchOne()
 
-    override fun findOwnedProductCodes(userId: Long): List<String> =
-        purchasesByUser(userId)
+    override fun findOwnedProductCodes(userId: Long): List<String> {
+        if (store.appId.isBlank()) return emptyList()
+        return purchasesByUser(userId)
             .where(billingPurchase.status.eq(PurchaseStatus.GRANTED))
             .orderBy(product.productCode.asc())
             .fetch()
+    }
 
     override fun wasPurchasedBy(userId: Long, productCode: String, at: Instant): Boolean =
         purchasesByUser(userId)
