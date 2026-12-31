@@ -4,7 +4,7 @@
 
 ## 배포 전 DB 확인
 
-개발(`running_dev`)과 운영(`running`) 모두 기동 시 Flyway가 이력을 검증하고 JAR의 `db/migration/`에서 미적용 버전을 순서대로 실행한다. Hibernate DDL은 `none`으로 유지한다. 배포 전 대상 DB를 백업하고 변경 SQL과 실행 계정의 권한, 이전 서버와의 호환성을 확인한다. V1.19 적용 전 기존 분류·업적·칭호와의 중복을 확인한다. 운영 데이터가 있는 DB에서 실패한 DDL을 그대로 재실행하지 않는다.
+개발(`running_dev`)과 운영(`running`) 모두 기동 시 Flyway가 이력을 검증하고 JAR의 `db/migration/`에서 미적용 버전을 순서대로 실행한다. Hibernate DDL은 `none`으로 유지한다. 배포 전 대상 DB와 변경 SQL, 실행 계정의 권한, 이전 서버와의 호환성을 확인한다. 운영 배포 전에는 운영 DB를 백업하고 적용 승인을 받는다. V1.19 적용 전 기존 분류·업적·칭호와의 중복을 확인한다. 운영 데이터가 있는 DB에서 실패한 DDL을 그대로 재실행하지 않는다.
 
 Flyway가 완료된 뒤 [기동 및 상태 검사](../src/main/kotlin/com/example/running/common/HealthyCheckController.kt)가 실제 스키마·계정과 JAR에 든 모든 버전의 성공 이력을 확인한다. 하나라도 빠졌거나 실패 이력이 있으면 기동을 거부한다. 구버전과 호환되는 후속 이행을 위해 추가 성공 이력은 허용한다.
 
